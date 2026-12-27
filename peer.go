@@ -286,10 +286,14 @@ func (srv *Server) enqueuePeerMessage(msg ChatMessage) {
 	if bodyText == "" && msg.File != nil {
 		bodyText = "📎 " + msg.File.OrigName + " (media stays local on sender's Sudut)"
 	}
+	sender := strings.TrimSpace(msg.Sender)
+	if sender == "" || strings.EqualFold(sender, "Me") {
+		sender = srv.store.peerSelfProfile().Name
+	}
 	ev := peerInboxEvent{
 		EventUUID: evUUID,
 		Kind:      "message",
-		Sender:    msg.Sender,
+		Sender:    sender,
 		Body:      bodyText,
 		SentAt:    msg.CreatedAt,
 	}

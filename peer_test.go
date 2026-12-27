@@ -64,10 +64,13 @@ func TestTwoNodeSudutPeeringAndIdempotency(t *testing.T) {
 		t.Fatalf("unexpected Node B peer: %+v", peersB)
 	}
 
-	// 3. Alice sends DM in her Peer: Budi room -> delivered to Budi's node
-	msgA, err := nodeA.store.createChatMessage(*peersA[0].RoomID, "Alice", "hello from node A!", nil)
+	// 3. Alice sends DM in her Peer: Budi room with empty sender -> defaults to owner "Alice" (never "Me")
+	msgA, err := nodeA.store.createChatMessage(*peersA[0].RoomID, "", "hello from node A!", nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if msgA.Sender != "Alice" {
+		t.Fatalf("expected default sender 'Alice', got %q", msgA.Sender)
 	}
 	nodeA.enqueuePeerMessage(msgA)
 	// Trigger synchronous retry to avoid race in unit test
@@ -75,8 +78,8 @@ func TestTwoNodeSudutPeeringAndIdempotency(t *testing.T) {
 	nodeA.store.retryPeerOutbox(nodeA)
 
 	msgsB, err := nodeB.store.listChatMessages(*peersB[0].RoomID, "", false, 0, 20)
-	if err != nil || len(msgsB) != 1 || msgsB[0].Body != "hello from node A!" {
-		t.Fatalf("expected peer message on Node B, got %+v err=%v", msgsB, err)
+	if err != nil || len(msgsB) != 1 || msgsB[0].Body != "hello from node A!" || msgsB[0].Sender != "Alice" {
+		t.Fatalf("expected peer message from 'Alice' on Node B, got %+v err=%v", msgsB, err)
 	}
 
 	// 4. Verify HMAC rejection & clock-skew rejection & idempotent duplicate delivery

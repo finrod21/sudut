@@ -565,7 +565,11 @@ func (s *Store) createChatMessageFull(roomID int64, sender, body string, fileID,
 	}
 	sender = strings.TrimSpace(sender)
 	if sender == "" {
-		sender = "Me"
+		if owner, ok := s.getSetting("owner"); ok && strings.TrimSpace(owner) != "" {
+			sender = strings.TrimSpace(owner)
+		} else {
+			sender = "Me"
+		}
 	}
 	if len(sender) > 40 {
 		sender = sender[:40]
