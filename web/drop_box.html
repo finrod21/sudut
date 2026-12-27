@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d1117" />
+  <title>Drop Box</title>
+  <style>
+    :root { --bg:#0d1117; --surface:#161b22; --border:#30363d; --text:#e6edf3; --muted:#8b949e; --accent:#58a6ff; --ok:#3fb950; --danger:#f85149; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); min-height:100dvh; display:flex; align-items:center; justify-content:center; padding:18px; }
+    .hidden { display:none !important; }
+    .card { width:min(420px,100%); background:var(--surface); border:1px solid var(--border); border-radius:16px; padding:24px; display:flex; flex-direction:column; gap:14px; }
+    h2 { margin:0; font-size:20px; }
+    p { margin:0; color:var(--muted); font-size:13px; line-height:1.45; }
+    label { display:flex; flex-direction:column; gap:5px; font-size:12px; color:var(--muted); }
+    input, textarea, button { font:inherit; color:var(--text); }
+    input, textarea { background:var(--bg); border:1px solid var(--border); border-radius:9px; padding:10px 12px; outline:none; font-size:14px; }
+    textarea { min-height:90px; resize:vertical; }
+    input:focus, textarea:focus { border-color:var(--accent); }
+    button { background:var(--accent); color:#0d1117; border:none; border-radius:9px; padding:11px 14px; font-weight:600; cursor:pointer; font-size:14px; }
+    button:disabled { opacity:.55; cursor:not-allowed; }
+    .err { color:var(--danger); font-size:13px; }
+    .ok { color:var(--ok); font-size:13px; }
+  </style>
+</head>
+<body>
+  <form id="drop-form" class="card hidden">
+    <h2 id="title">📥 Drop Box</h2>
+    <p id="desc">Send a quick note, link, or file directly to the owner's private inbox.</p>
+    <label id="pass-wrap" class="hidden">Passcode
+      <input id="pass" type="password" placeholder="Drop box passcode" autocomplete="off" />
+    </label>
+    <label>Your name (optional)
+      <input id="sender" type="text" maxlength="40" placeholder="e.g. Budi" />
+    </label>
+    <label>Text / Link
+      <textarea id="text" placeholder="Paste text, notes, or a URL…"></textarea>
+    </label>
+    <label id="file-wrap" class="hidden">Attach file (max <span id="max-mb">20</span> MB)
+      <input id="file" type="file" />
+    </label>
+    <div id="msg" class="hidden"></div>
+    <button type="submit" id="btn">Send to Inbox</button>
+  </form>
+  <div id="loading" class="card"><p>Checking drop link…</p></div>
+
+  <script>
+  (() => {
+    const token = location.pathname.split("/r/drop/")[1]?.split("/")[0] || "";
+    const apiBase = `/api/public/chat/drop/${encodeURIComponent(token)}`;
+    const $ = (s) => document.querySelector(s);
+
+    (async () => {
+      const res = await fetch(`${apiBase}/info`);
+      if (!res.ok) { $("#loading").innerHTML = `<h2>Drop box unavailable</h2><p>This link is full, expired, or revoked.</p>`; return; }
+      const info = await res.json();
+      $("#loading").classList.add("hidden");
+      if (info.label) $("#title").textContent = `📥 ${info.label}`;
+      if (info.needs_pass) { $("#pass-wrap").classList.remove("hidden"); $("#pass").required = true; }
+      if (info.allow_files) { $("#file-wrap").classList.remove("hidden"); $("#max-mb").textContent = info.max_file_mb || 20; }
+      $("#drop-form").classList.remove("hidden");
+    })();
+
+    $("#drop-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const msg = $("#msg"); msg.classList.add("hidden");
+      const text = $("#text").value.trim();
+      const file = $("#file")?.files?.[0];
+      if (!text && !file) { msg.className = "err"; msg.textContent = "Add some text or pick a file."; msg.classList.remove("hidden"); return; }
+      const btn = $("#btn"); btn.disabled = true; btn.textContent = file ? "Uploading…" : "Sending…";
+      try {
+        let res;
+        if (file) {
+          const fd = new FormData();
+          fd.append("password", $("#pass").value);
+          fd.append("sender", $("#sender").value.trim());
+          fd.append("text", text);
+          fd.append("file", file, file.name);
+          res = await fetch(`${apiBase}/submit`, { method: "POST", body: fd });
+        } else {
+          res = await fetch(`${apiBase}/submit`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ password: $("#pass").value, sender: $("#sender").value.trim(), text }),
+          });
+        }
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) { msg.className = "err"; msg.textContent = d.error || `Error ${res.status}`; msg.classList.remove("hidden"); return; }
+        $("#text").value = ""; if ($("#file")) $("#file").value = "";
+        msg.className = "ok"; msg.textContent = "✓ Sent straight to inbox!"; msg.classList.remove("hidden");
+      } finally {
+        btn.disabled = false; btn.textContent = "Send to Inbox";
+      }
+    };
+  })();
+  </script>
+</body>
+</html>

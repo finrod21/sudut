@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d1117" />
+  <title>Connect &amp; Chat</title>
+  <style>
+    :root { --bg:#0d1117; --surface:#161b22; --surface-2:#21262d; --border:#30363d; --text:#e6edf3; --muted:#8b949e; --accent:#58a6ff; --ok:#3fb950; --danger:#f85149; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); min-height:100dvh; display:flex; align-items:center; justify-content:center; padding:18px; }
+    .hidden { display:none !important; }
+    .card { width:min(400px,100%); background:var(--surface); border:1px solid var(--border); border-radius:16px; padding:24px; display:flex; flex-direction:column; gap:14px; }
+    h2 { margin:0; font-size:20px; }
+    p { margin:0; color:var(--muted); font-size:13px; line-height:1.45; }
+    label { display:flex; flex-direction:column; gap:5px; font-size:12px; color:var(--muted); }
+    input, button { font:inherit; color:var(--text); }
+    input { background:var(--bg); border:1px solid var(--border); border-radius:9px; padding:10px 12px; outline:none; font-size:14px; }
+    input:focus { border-color:var(--accent); }
+    button { background:var(--accent); color:#0d1117; border:none; border-radius:9px; padding:11px 14px; font-weight:600; cursor:pointer; font-size:14px; }
+    button:disabled { opacity:.55; cursor:not-allowed; }
+    .err { color:var(--danger); font-size:13px; }
+    .row { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+    .badge { display:inline-flex; align-items:center; gap:5px; font-size:11px; color:var(--ok); background:rgba(63,185,80,.12); border:1px solid rgba(63,185,80,.35); padding:3px 9px; border-radius:999px; width:fit-content; }
+  </style>
+</head>
+<body>
+  <form id="join-form" class="card hidden">
+    <span class="badge">🤝 Private Friend Invite</span>
+    <h2 id="title">Say hi!</h2>
+    <p id="desc">Add yourself so we get our own private 1-on-1 chat room. Bookmark the next page — it's your personal chat link.</p>
+    <label id="pass-wrap" class="hidden">Passcode
+      <input id="pass" type="password" placeholder="Invite passcode" autocomplete="off" />
+    </label>
+    <label>Full Name *
+      <input id="name" type="text" maxlength="60" placeholder="e.g. Budi Santoso" required autocomplete="name" />
+    </label>
+    <div class="row">
+      <label>Nickname
+        <input id="nickname" type="text" maxlength="40" placeholder="e.g. Budi" autocomplete="nickname" />
+      </label>
+      <label>Birthday (optional)
+        <input id="birthday" type="date" />
+      </label>
+    </div>
+    <label>Contact (WA / IG / Email)
+      <input id="contact" type="text" maxlength="120" placeholder="Optional" />
+    </label>
+    <label>Where we met
+      <input id="how_met" type="text" maxlength="120" placeholder="Optional (e.g. coffee shop, event)" />
+    </label>
+    <div id="err" class="err hidden"></div>
+    <button type="submit" id="submit-btn">Join &amp; Open Private Chat</button>
+  </form>
+
+  <div id="loading" class="card"><p>Checking invite…</p></div>
+
+  <script>
+  (() => {
+    const token = location.pathname.split("/r/join/")[1]?.split("/")[0] || "";
+    const apiBase = `/api/public/chat/join/${encodeURIComponent(token)}`;
+    const $ = (s) => document.querySelector(s);
+
+    const fail = (msg) => {
+      $("#loading").innerHTML = `<h2>Invite unavailable</h2><p>${msg}</p>`;
+      $("#loading").classList.remove("hidden");
+      $("#join-form").classList.add("hidden");
+    };
+
+    (async () => {
+      const res = await fetch(`${apiBase}/info`);
+      if (!res.ok) { fail("This friend QR invite has been used up, expired, or revoked."); return; }
+      const info = await res.json();
+      $("#loading").classList.add("hidden");
+      if (info.label) $("#title").textContent = info.label;
+      if (info.needs_pass) {
+        $("#pass-wrap").classList.remove("hidden");
+        $("#pass").required = true;
+      }
+      $("#join-form").classList.remove("hidden");
+      setTimeout(() => (info.needs_pass ? $("#pass") : $("#name")).focus(), 50);
+    })();
+
+    $("#join-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const errEl = $("#err"); errEl.classList.add("hidden");
+      const btn = $("#submit-btn"); btn.disabled = true; btn.textContent = "Creating your room…";
+      try {
+        const res = await fetch(`${apiBase}/register`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            password: $("#pass").value,
+            name: $("#name").value.trim(),
+            nickname: $("#nickname").value.trim(),
+            birthday: $("#birthday").value,
+            contact: $("#contact").value.trim(),
+            how_met: $("#how_met").value.trim(),
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          errEl.textContent = data.error || `Error ${res.status}`;
+          errEl.classList.remove("hidden");
+          btn.disabled = false; btn.textContent = "Join & Open Private Chat";
+          return;
+        }
+        location.replace(data.redirect);
+      } catch {
+        errEl.textContent = "Network error, please try again.";
+        errEl.classList.remove("hidden");
+        btn.disabled = false; btn.textContent = "Join & Open Private Chat";
+      }
+    };
+  })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d1117" />
+  <title>Sudut</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <!-- Login view -->
+  <div id="login-view" class="login-wrap hidden">
+    <form id="login-form" class="login-card">
+      <div class="brand-mark">◈</div>
+      <h1>Sudut</h1>
+      <p class="muted">Personal CRM · Notes · Clips · Private Hub</p>
+      <input id="login-password" type="password" placeholder="Password" autocomplete="current-password" required />
+      <button type="submit" class="btn primary full">Unlock</button>
+      <div id="login-error" class="error-text hidden"></div>
+    </form>
+  </div>
+
+  <!-- App shell -->
+  <div id="app-view" class="app hidden">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark sm">◈</span>
+        <span class="brand-name">Sudut</span>
+        <span class="ver-pill">v2</span>
+      </div>
+      <nav class="nav" id="sidebar-nav">
+        <button data-tab="home" class="active"><span>⌂</span> Today</button>
+        <button data-tab="calendar"><span>◫</span> Calendar</button>
+        <button data-tab="limits"><span>⏳</span> Limits</button>
+        <button data-tab="people"><span>◉</span> People</button>
+        <button data-tab="notes"><span>✎</span> Journal</button>
+        <button data-tab="clips"><span>⧉</span> Clips</button>
+        <button data-tab="bookmarks"><span>⚑</span> Bookmarks</button>
+        <button data-tab="qr"><span>▣</span> QR Saver</button>
+        <button data-tab="tasks"><span>✓</span> Tasks</button>
+        <button data-tab="money"><span>$</span> Money</button>
+        <button data-tab="debts"><span>⇄</span> Debts</button>
+        <button data-tab="chat"><span>◩</span> Chat</button>
+        <button data-tab="files"><span>⊞</span> Files</button>
+        <button data-tab="settings"><span>⚙</span> Settings</button>
+      </nav>
+      <div class="sidebar-footer">
+        <button id="theme-btn" class="btn ghost sm full">◐ Theme</button>
+        <button id="logout-btn" class="btn ghost sm full">⏻ Lock</button>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <h2 id="page-title">Today</h2>
+        <div class="topbar-actions">
+          <input id="global-search" type="search" placeholder="Search everything… (/)" aria-label="Search" />
+          <button id="mobile-settings-btn" class="btn ghost sm icon-only" title="Settings">⚙</button>
+          <button id="mobile-logout-btn" class="btn ghost sm icon-only" title="Lock">⏻</button>
+        </div>
+      </header>
+
+      <main id="content" class="content"></main>
+    </div>
+
+    <nav class="bottom-nav" id="bottom-nav">
+      <button data-tab="home" class="active"><span>⌂</span><small>Today</small></button>
+      <button data-tab="calendar"><span>◫</span><small>Cal</small></button>
+      <button data-tab="limits"><span>⏳</span><small>Limits</small></button>
+      <button data-tab="people"><span>◉</span><small>People</small></button>
+      <button data-tab="notes"><span>✎</span><small>Journal</small></button>
+      <button data-tab="clips"><span>⧉</span><small>Clips</small></button>
+      <button data-tab="qr"><span>▣</span><small>QR</small></button>
+      <button data-tab="tasks"><span>✓</span><small>Tasks</small></button>
+      <button data-tab="money"><span>$</span><small>Money</small></button>
+      <button data-tab="debts"><span>⇄</span><small>Debts</small></button>
+      <button data-tab="chat"><span>◩</span><small>Chat</small></button>
+      <button data-tab="files"><span>⊞</span><small>Files</small></button>
+    </nav>
+  </div>
+
+  <!-- Modal -->
+  <div id="modal-backdrop" class="modal-backdrop hidden">
+    <div class="modal" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <h3 id="modal-title">Edit</h3>
+        <button id="modal-close" class="btn ghost sm icon-only" type="button">✕</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/r/webrtc.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

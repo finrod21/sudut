@@ -1,0 +1,730 @@
+package main
+
+import (
+	"bytes"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	peerPairPrefix   = "sudut-pair://"
+	peerMaxClockSkew = 5 * time.Minute
+)
+
+type PeerNode struct {
+	ID           int64  `json:"id"`
+	Name         string `json:"name"`
+	RemoteURL    string `json:"remote_url"`
+	PersonID     *int64 `json:"person_id,omitempty"`
+	RoomID       *int64 `json:"room_id,omitempty"`
+	Birthday     string `json:"birthday"`
+	Bio          string `json:"bio"`
+	Likes        string `json:"likes"`
+	Dislikes     string `json:"dislikes"`
+	LastSeenAt   string `json:"last_seen_at"`
+	Status       string `json:"status"` // pending, active, revoked
+	PendingQueue int    `json:"pending_queue"`
+	CreatedAt    string `json:"created_at"`
+}
+
+type peerNodeRecord struct {
+	PeerNode
+	RemoteToken    string
+	LocalTokenHash string
+	SharedSecret   string
+}
+
+type peerPairBundle struct {
+	URL      string `json:"url"`
+	Token    string `json:"token"`
+	Secret   string `json:"secret"`
+	Name     string `json:"name"`
+	Birthday string `json:"birthday,omitempty"`
+	Bio      string `json:"bio,omitempty"`
+	Likes    string `json:"likes,omitempty"`
+	Dislikes string `json:"dislikes,omitempty"`
+}
+
+type peerProfilePayload struct {
+	Name     string `json:"name"`
+	Birthday string `json:"birthday,omitempty"`
+	Bio      string `json:"bio,omitempty"`
+	Likes    string `json:"likes,omitempty"`
+	Dislikes string `json:"dislikes,omitempty"`
+}
+
+type peerInboxEvent struct {
+	EventUUID string              `json:"event_uuid"`
+	Kind      string              `json:"kind"` // message, card_sync
+	Sender    string              `json:"sender,omitempty"`
+	Body      string              `json:"body,omitempty"`
+	Card      *peerProfilePayload `json:"card,omitempty"`
+	SentAt    string              `json:"sent_at,omitempty"`
+}
+
+func randomHex(nBytes int) (string, error) {
+	b := make([]byte, nBytes)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+func signPeerBody(secret, ts string, body []byte) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(ts))
+	mac.Write([]byte("."))
+	mac.Write(body)
+	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+}
+
+func verifyPeerSignature(secret, ts, sigHeader string, body []byte) bool {
+	unixSec, err := strconv.ParseInt(strings.TrimSpace(ts), 10, 64)
+	if err != nil {
+		return false
+	}
+	diff := time.Since(time.Unix(unixSec, 0))
+	if diff < 0 {
+		diff = -diff
+	}
+	if diff > peerMaxClockSkew {
+		return false
+	}
+	expected := signPeerBody(secret, ts, body)
+	return hmac.Equal([]byte(expected), []byte(strings.TrimSpace(sigHeader)))
+}
+
+func normalizePeerBaseURL(raw string) (string, error) {
+	u := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
+		return "", errors.New("peer URL must start with http:// or https://")
+	}
+	return u, nil
+}
+
+func (s *Store) peerSelfProfile() peerProfilePayload {
+	owner, _ := s.getSetting("owner")
+	if strings.TrimSpace(owner) == "" {
+		owner = "Friend"
+	}
+	var bday, bio, likes, dislikes string
+	_ = s.db.QueryRow(`SELECT birthday, bio, likes, dislikes FROM card_shares WHERE revoked = 0 ORDER BY id DESC LIMIT 1`).
+		Scan(&bday, &bio, &likes, &dislikes)
+	return peerProfilePayload{
+		Name:     cleanField(owner, 60),
+		Birthday: cleanField(bday, 10),
+		Bio:      cleanField(bio, 280),
+		Likes:    cleanField(likes, 240),
+		Dislikes: cleanField(dislikes, 240),
+	}
+}
+
+func (s *Store) ensurePeerCRMAndRoom(name string, card peerProfilePayload) (personID, roomID int64, err error) {
+	disp := cleanGuestName(name)
+	if disp == "" {
+		disp = "Peer"
+	}
+	ts := nowISO()
+	pRes, err := s.db.Exec(`
+		INSERT INTO people (name, nickname, relation, birthday, likes, dislikes, tags, notes, last_talked, created_at, updated_at)
+		VALUES (?, '', 'friend', ?, ?, ?, 'sudut-peer', ?, ?, ?, ?)`,
+		disp, card.Birthday, card.Likes, card.Dislikes, card.Bio, ts[:10], ts, ts,
+	)
+	if err != nil {
+		return 0, 0, err
+	}
+	personID, _ = pRes.LastInsertId()
+
+	roomBase := "Peer: " + disp
+	if len([]rune(roomBase)) > 36 {
+		roomBase = string([]rune(roomBase)[:36])
+	}
+	roomName := roomBase
+	var exists int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM chat_rooms WHERE LOWER(name) = LOWER(?)`, roomName).Scan(&exists); err == nil && exists > 0 {
+		roomName = fmt.Sprintf("%s #%d", roomBase, personID)
+	}
+	rRes, err := s.db.Exec(`INSERT INTO chat_rooms (name, created_at) VALUES (?, ?)`, roomName, ts)
+	if err != nil {
+		return personID, 0, err
+	}
+	roomID, _ = rRes.LastInsertId()
+	return personID, roomID, nil
+}
+
+func (s *Store) listPeers() ([]PeerNode, error) {
+	rows, err := s.db.Query(`
+		SELECT p.id, p.name, p.remote_url, p.person_id, p.room_id, p.birthday, p.bio, p.likes, p.dislikes, p.last_seen_at, p.status, p.created_at,
+		       (SELECT COUNT(*) FROM peer_outbox o WHERE o.peer_id = p.id AND o.sent_at = '')
+		FROM peer_nodes p
+		ORDER BY p.id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []PeerNode{}
+	for rows.Next() {
+		var pn PeerNode
+		var pid, rid sql.NullInt64
+		if err := rows.Scan(&pn.ID, &pn.Name, &pn.RemoteURL, &pid, &rid, &pn.Birthday, &pn.Bio, &pn.Likes, &pn.Dislikes, &pn.LastSeenAt, &pn.Status, &pn.CreatedAt, &pn.PendingQueue); err != nil {
+			return nil, err
+		}
+		if pid.Valid {
+			v := pid.Int64
+			pn.PersonID = &v
+		}
+		if rid.Valid {
+			v := rid.Int64
+			pn.RoomID = &v
+		}
+		out = append(out, pn)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) lookupPeerByLocalToken(rawToken string) (peerNodeRecord, error) {
+	var rec peerNodeRecord
+	if len(rawToken) < 16 {
+		return rec, sql.ErrNoRows
+	}
+	var pid, rid sql.NullInt64
+	err := s.db.QueryRow(`
+		SELECT id, name, remote_url, remote_token, local_token_hash, shared_secret, person_id, room_id, birthday, bio, likes, dislikes, last_seen_at, status, created_at
+		FROM peer_nodes WHERE local_token_hash = ? AND status != 'revoked'`, hashShareToken(rawToken)).
+		Scan(&rec.ID, &rec.Name, &rec.RemoteURL, &rec.RemoteToken, &rec.LocalTokenHash, &rec.SharedSecret, &pid, &rid, &rec.Birthday, &rec.Bio, &rec.Likes, &rec.Dislikes, &rec.LastSeenAt, &rec.Status, &rec.CreatedAt)
+	if err != nil {
+		return rec, err
+	}
+	if pid.Valid {
+		v := pid.Int64
+		rec.PersonID = &v
+	}
+	if rid.Valid {
+		v := rid.Int64
+		rec.RoomID = &v
+	}
+	return rec, nil
+}
+
+func (s *Store) lookupPeerByID(id int64) (peerNodeRecord, error) {
+	var rec peerNodeRecord
+	var pid, rid sql.NullInt64
+	err := s.db.QueryRow(`
+		SELECT id, name, remote_url, remote_token, local_token_hash, shared_secret, person_id, room_id, birthday, bio, likes, dislikes, last_seen_at, status, created_at
+		FROM peer_nodes WHERE id = ?`, id).
+		Scan(&rec.ID, &rec.Name, &rec.RemoteURL, &rec.RemoteToken, &rec.LocalTokenHash, &rec.SharedSecret, &pid, &rid, &rec.Birthday, &rec.Bio, &rec.Likes, &rec.Dislikes, &rec.LastSeenAt, &rec.Status, &rec.CreatedAt)
+	if err != nil {
+		return rec, err
+	}
+	if pid.Valid {
+		v := pid.Int64
+		rec.PersonID = &v
+	}
+	if rid.Valid {
+		v := rid.Int64
+		rec.RoomID = &v
+	}
+	return rec, nil
+}
+
+func (s *Store) applyPeerCard(rec peerNodeRecord, card peerProfilePayload) {
+	ts := nowISO()
+	_, _ = s.db.Exec(
+		`UPDATE peer_nodes SET name = ?, birthday = ?, bio = ?, likes = ?, dislikes = ?, last_seen_at = ? WHERE id = ?`,
+		cleanField(card.Name, 60), cleanField(card.Birthday, 10), cleanField(card.Bio, 280), cleanField(card.Likes, 240), cleanField(card.Dislikes, 240), ts, rec.ID,
+	)
+	if rec.PersonID != nil && *rec.PersonID > 0 {
+		_, _ = s.db.Exec(
+			`UPDATE people SET birthday = COALESCE(NULLIF(?, ''), birthday), likes = COALESCE(NULLIF(?, ''), likes), dislikes = COALESCE(NULLIF(?, ''), dislikes), updated_at = ? WHERE id = ?`,
+			cleanField(card.Birthday, 10), cleanField(card.Likes, 240), cleanField(card.Dislikes, 240), ts, *rec.PersonID,
+		)
+	}
+}
+
+func (srv *Server) postSignedPeer(remoteURL, path, secret string, body []byte) (int, []byte, error) {
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	sig := signPeerBody(secret, ts, body)
+	req, err := http.NewRequest(http.MethodPost, remoteURL+path, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Sudut-Time", ts)
+	req.Header.Set("X-Sudut-Sig", sig)
+	client := &http.Client{Timeout: 8 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	return resp.StatusCode, respBytes, nil
+}
+
+func (srv *Server) enqueuePeerMessage(msg ChatMessage) {
+	var peerID int64
+	if err := srv.store.db.QueryRow(`SELECT id FROM peer_nodes WHERE room_id = ? AND status = 'active' LIMIT 1`, msg.RoomID).Scan(&peerID); err != nil {
+		return
+	}
+	evUUID, err := randomHex(16)
+	if err != nil {
+		return
+	}
+	bodyText := msg.Body
+	if bodyText == "" && msg.File != nil {
+		bodyText = "📎 " + msg.File.OrigName + " (media stays local on sender's Sudut)"
+	}
+	ev := peerInboxEvent{
+		EventUUID: evUUID,
+		Kind:      "message",
+		Sender:    msg.Sender,
+		Body:      bodyText,
+		SentAt:    msg.CreatedAt,
+	}
+	payload, _ := json.Marshal(ev)
+	_, err = srv.store.db.Exec(
+		`INSERT INTO peer_outbox (peer_id, event_uuid, kind, payload_json, attempts, next_retry_at, sent_at, last_error, created_at) VALUES (?, ?, 'message', ?, 0, '', '', '', ?)`,
+		peerID, evUUID, string(payload), nowISO(),
+	)
+	if err == nil {
+		go srv.store.retryPeerOutbox(srv)
+	}
+}
+
+func (srv *Server) enqueuePeerCardSync(peerID int64) error {
+	rec, err := srv.store.lookupPeerByID(peerID)
+	if err != nil {
+		return err
+	}
+	if rec.Status != "active" {
+		return errors.New("peer is not active")
+	}
+	evUUID, _ := randomHex(16)
+	card := srv.store.peerSelfProfile()
+	ev := peerInboxEvent{
+		EventUUID: evUUID,
+		Kind:      "card_sync",
+		Card:      &card,
+		SentAt:    nowISO(),
+	}
+	payload, _ := json.Marshal(ev)
+	_, err = srv.store.db.Exec(
+		`INSERT INTO peer_outbox (peer_id, event_uuid, kind, payload_json, attempts, next_retry_at, sent_at, last_error, created_at) VALUES (?, ?, 'card_sync', ?, 0, '', '', '', ?)`,
+		peerID, evUUID, string(payload), nowISO(),
+	)
+	if err != nil {
+		return err
+	}
+	go srv.store.retryPeerOutbox(srv)
+	return nil
+}
+
+func (s *Store) retryPeerOutbox(srv *Server) int {
+	now := time.Now()
+	nowStr := now.Format(time.RFC3339)
+	rows, err := s.db.Query(`
+		SELECT o.id, o.peer_id, o.payload_json, o.attempts, p.remote_url, p.remote_token, p.shared_secret
+		FROM peer_outbox o
+		JOIN peer_nodes p ON p.id = o.peer_id
+		WHERE o.sent_at = '' AND p.status = 'active' AND (o.next_retry_at = '' OR o.next_retry_at <= ?)
+		ORDER BY o.id ASC LIMIT 25`, nowStr)
+	if err != nil {
+		return 0
+	}
+	type job struct {
+		id, peerID int64
+		payload    string
+		attempts   int
+		url, tok   string
+		secret     string
+	}
+	var jobs []job
+	for rows.Next() {
+		var j job
+		if rows.Scan(&j.id, &j.peerID, &j.payload, &j.attempts, &j.url, &j.tok, &j.secret) == nil {
+			jobs = append(jobs, j)
+		}
+	}
+	_ = rows.Close()
+
+	delivered := 0
+	for _, j := range jobs {
+		code, respBody, err := srv.postSignedPeer(j.url, "/api/public/chat/peer/"+j.tok+"/inbox", j.secret, []byte(j.payload))
+		if err == nil && code >= 200 && code < 300 {
+			ts := nowISO()
+			_, _ = s.db.Exec(`UPDATE peer_outbox SET sent_at = ?, last_error = '' WHERE id = ?`, ts, j.id)
+			_, _ = s.db.Exec(`UPDATE peer_nodes SET last_seen_at = ? WHERE id = ?`, ts, j.peerID)
+			delivered++
+			continue
+		}
+		errMsg := ""
+		if err != nil {
+			errMsg = err.Error()
+		} else {
+			errMsg = fmt.Sprintf("HTTP %d %s", code, strings.TrimSpace(string(respBody)))
+		}
+		if len(errMsg) > 180 {
+			errMsg = errMsg[:180]
+		}
+		nextDelay := time.Duration(1<<min(j.attempts, 6)) * time.Minute
+		nextAt := now.Add(nextDelay).Format(time.RFC3339)
+		_, _ = s.db.Exec(`UPDATE peer_outbox SET attempts = attempts + 1, next_retry_at = ?, last_error = ? WHERE id = ?`, nextAt, errMsg, j.id)
+	}
+	return delivered
+}
+
+// Owner handlers
+
+func (srv *Server) handlePeers(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	items, err := srv.store.listPeers()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (srv *Server) handlePeerInvite(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	var body struct {
+		BaseURL string `json:"base_url"`
+	}
+	_ = decodeBody(w, r, &body)
+	baseURL := strings.TrimRight(strings.TrimSpace(body.BaseURL), "/")
+	if baseURL == "" {
+		baseURL = srv.publicURL
+	}
+	baseURL, err := normalizePeerBaseURL(baseURL)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "set PORTAL_PUBLIC_URL or provide your node's http(s):// base_url")
+		return
+	}
+	tok, err := randomHex(24)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "rng failed")
+		return
+	}
+	secret, err := randomHex(32)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "rng failed")
+		return
+	}
+	prof := srv.store.peerSelfProfile()
+	res, err := srv.store.db.Exec(
+		`INSERT INTO peer_nodes (name, remote_url, remote_token, local_token_hash, shared_secret, status, created_at) VALUES ('Pending Peer', '', '', ?, ?, 'pending', ?)`,
+		hashShareToken(tok), secret, nowISO(),
+	)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	id, _ := res.LastInsertId()
+	bundle := peerPairBundle{
+		URL: baseURL, Token: tok, Secret: secret,
+		Name: prof.Name, Birthday: prof.Birthday, Bio: prof.Bio, Likes: prof.Likes, Dislikes: prof.Dislikes,
+	}
+	rawJSON, _ := json.Marshal(bundle)
+	pairCode := peerPairPrefix + base64.RawURLEncoding.EncodeToString(rawJSON)
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"peer_id":   id,
+		"pair_code": pairCode,
+		"url":       baseURL,
+	})
+}
+
+func (srv *Server) handlePeerPair(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	var body struct {
+		PairCode string `json:"pair_code"`
+		BaseURL  string `json:"base_url"`
+	}
+	if err := decodeBody(w, r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	code := strings.TrimSpace(body.PairCode)
+	code = strings.TrimPrefix(code, peerPairPrefix)
+	rawJSON, err := base64.RawURLEncoding.DecodeString(code)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid pairing code")
+		return
+	}
+	var b peerPairBundle
+	if err := json.Unmarshal(rawJSON, &b); err != nil || b.Token == "" || len(b.Secret) < 32 {
+		writeErr(w, http.StatusBadRequest, "malformed pairing bundle")
+		return
+	}
+	remoteURL, err := normalizePeerBaseURL(b.URL)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	myURL := strings.TrimRight(strings.TrimSpace(body.BaseURL), "/")
+	if myURL == "" {
+		myURL = srv.publicURL
+	}
+	myURL, err = normalizePeerBaseURL(myURL)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "set PORTAL_PUBLIC_URL or provide your node's http(s):// base_url")
+		return
+	}
+	myTok, err := randomHex(24)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "rng failed")
+		return
+	}
+	myProf := srv.store.peerSelfProfile()
+	acceptPayload, _ := json.Marshal(struct {
+		URL      string `json:"url"`
+		Token    string `json:"token"`
+		Name     string `json:"name"`
+		Birthday string `json:"birthday,omitempty"`
+		Bio      string `json:"bio,omitempty"`
+		Likes    string `json:"likes,omitempty"`
+		Dislikes string `json:"dislikes,omitempty"`
+	}{
+		URL: myURL, Token: myTok,
+		Name: myProf.Name, Birthday: myProf.Birthday, Bio: myProf.Bio, Likes: myProf.Likes, Dislikes: myProf.Dislikes,
+	})
+	status, respBytes, err := srv.postSignedPeer(remoteURL, "/api/public/chat/peer/"+b.Token+"/accept", b.Secret, acceptPayload)
+	if err != nil || status < 200 || status >= 300 {
+		writeErr(w, http.StatusBadGateway, fmt.Sprintf("peer handshake failed (HTTP %d): %v %s", status, err, string(respBytes)))
+		return
+	}
+	var peerCard peerProfilePayload
+	_ = json.Unmarshal(respBytes, &peerCard)
+	if peerCard.Name == "" {
+		peerCard.Name = b.Name
+	}
+	if peerCard.Birthday == "" {
+		peerCard.Birthday = b.Birthday
+	}
+	if peerCard.Bio == "" {
+		peerCard.Bio = b.Bio
+	}
+	if peerCard.Likes == "" {
+		peerCard.Likes = b.Likes
+	}
+	if peerCard.Dislikes == "" {
+		peerCard.Dislikes = b.Dislikes
+	}
+	pid, rid, err := srv.store.ensurePeerCRMAndRoom(peerCard.Name, peerCard)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ts := nowISO()
+	res, err := srv.store.db.Exec(`
+		INSERT INTO peer_nodes (name, remote_url, remote_token, local_token_hash, shared_secret, person_id, room_id, birthday, bio, likes, dislikes, last_seen_at, status, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
+		cleanField(peerCard.Name, 60), remoteURL, b.Token, hashShareToken(myTok), b.Secret, pid, rid,
+		peerCard.Birthday, peerCard.Bio, peerCard.Likes, peerCard.Dislikes, ts, ts,
+	)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	id, _ := res.LastInsertId()
+	liveChat.publish(ChatEvent{Type: "room_created", RoomID: rid})
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"ok":        true,
+		"peer_id":   id,
+		"name":      peerCard.Name,
+		"person_id": pid,
+		"room_id":   rid,
+	})
+}
+
+func (srv *Server) handlePeerByID(w http.ResponseWriter, r *http.Request) {
+	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/peers/"), "/")
+	if rest == "invite" {
+		srv.handlePeerInvite(w, r)
+		return
+	}
+	if rest == "pair" {
+		srv.handlePeerPair(w, r)
+		return
+	}
+	parts := strings.Split(rest, "/")
+	id, ok := parseID(parts[0])
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "invalid peer id")
+		return
+	}
+	if len(parts) == 2 && parts[1] == "sync-card" && r.Method == http.MethodPost {
+		if err := srv.enqueuePeerCardSync(id); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
+	if r.Method == http.MethodDelete && len(parts) == 1 {
+		res, err := srv.store.db.Exec(`UPDATE peer_nodes SET status = 'revoked' WHERE id = ?`, id)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			writeErr(w, http.StatusNotFound, "not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
+	writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+}
+
+// Public signed peer API: /api/public/chat/peer/{token}/{accept|inbox}
+
+func (srv *Server) handlePublicPeerAPI(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	rest := strings.TrimPrefix(r.URL.Path, "/api/public/chat/peer/")
+	parts := strings.Split(strings.Trim(rest, "/"), "/")
+	if len(parts) < 2 {
+		writeErr(w, http.StatusNotFound, "not found")
+		return
+	}
+	rawToken, action := parts[0], parts[1]
+	rec, err := srv.store.lookupPeerByLocalToken(rawToken)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "peer not found or revoked")
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "bad body")
+		return
+	}
+	if !verifyPeerSignature(rec.SharedSecret, r.Header.Get("X-Sudut-Time"), r.Header.Get("X-Sudut-Sig"), body) {
+		writeErr(w, http.StatusUnauthorized, "invalid peer signature or clock skew")
+		return
+	}
+
+	switch action {
+	case "accept":
+		if rec.Status != "pending" {
+			writeErr(w, http.StatusConflict, "peer invite already used")
+			return
+		}
+		var req struct {
+			URL      string `json:"url"`
+			Token    string `json:"token"`
+			Name     string `json:"name"`
+			Birthday string `json:"birthday"`
+			Bio      string `json:"bio"`
+			Likes    string `json:"likes"`
+			Dislikes string `json:"dislikes"`
+		}
+		if err := json.Unmarshal(body, &req); err != nil || req.Token == "" {
+			writeErr(w, http.StatusBadRequest, "invalid accept payload")
+			return
+		}
+		remoteURL, err := normalizePeerBaseURL(req.URL)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		card := peerProfilePayload{Name: req.Name, Birthday: req.Birthday, Bio: req.Bio, Likes: req.Likes, Dislikes: req.Dislikes}
+		pid, rid, err := srv.store.ensurePeerCRMAndRoom(req.Name, card)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		ts := nowISO()
+		_, err = srv.store.db.Exec(`
+			UPDATE peer_nodes
+			SET name = ?, remote_url = ?, remote_token = ?, person_id = ?, room_id = ?,
+			    birthday = ?, bio = ?, likes = ?, dislikes = ?, last_seen_at = ?, status = 'active'
+			WHERE id = ?`,
+			cleanField(req.Name, 60), remoteURL, req.Token, pid, rid,
+			cleanField(req.Birthday, 10), cleanField(req.Bio, 280), cleanField(req.Likes, 240), cleanField(req.Dislikes, 240), ts, rec.ID,
+		)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		liveChat.publish(ChatEvent{Type: "room_created", RoomID: rid})
+		srv.sendPushAsync("🌐 New Sudut Peer!", req.Name+" paired with your node", "/?tab=chat&room="+strconv.FormatInt(rid, 10))
+		writeJSON(w, http.StatusOK, srv.store.peerSelfProfile())
+
+	case "inbox":
+		if rec.Status != "active" || rec.RoomID == nil {
+			writeErr(w, http.StatusConflict, "peer not active")
+			return
+		}
+		var ev peerInboxEvent
+		if err := json.Unmarshal(body, &ev); err != nil || ev.EventUUID == "" {
+			writeErr(w, http.StatusBadRequest, "invalid inbox payload")
+			return
+		}
+		switch ev.Kind {
+		case "card_sync":
+			if ev.Card != nil {
+				srv.store.applyPeerCard(rec, *ev.Card)
+			}
+			writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		case "message":
+			// Idempotency check: duplicate event_uuid returns 200 without duplicating row
+			var existingID int64
+			if err := srv.store.db.QueryRow(`SELECT id FROM chat_messages WHERE peer_uuid = ?`, ev.EventUUID).Scan(&existingID); err == nil && existingID > 0 {
+				writeJSON(w, http.StatusOK, map[string]any{"ok": true, "duplicate": true, "id": existingID})
+				return
+			}
+			sender := cleanGuestName(ev.Sender)
+			if sender == "" {
+				sender = rec.Name
+			}
+			text := strings.TrimSpace(ev.Body)
+			if text == "" {
+				writeErr(w, http.StatusBadRequest, "empty message")
+				return
+			}
+			ts := nowISO()
+			res, err := srv.store.db.Exec(
+				`INSERT INTO chat_messages (room_id, sender, body, file_id, reply_to_id, pinned, expires_at, burn_after_read, peer_uuid, created_at) VALUES (?, ?, ?, NULL, NULL, 0, '', 0, ?, ?)`,
+				*rec.RoomID, sender, text, ev.EventUUID, ts,
+			)
+			if err != nil {
+				writeJSON(w, http.StatusOK, map[string]any{"ok": true, "duplicate": true})
+				return
+			}
+			mid, _ := res.LastInsertId()
+			_, _ = srv.store.db.Exec(`UPDATE peer_nodes SET last_seen_at = ? WHERE id = ?`, ts, rec.ID)
+			if msg, err := srv.store.getChatMessage(mid); err == nil {
+				liveChat.publish(ChatEvent{Type: "message_created", RoomID: msg.RoomID, ID: msg.ID, Message: &msg})
+				srv.sendPushAsync("🌐 "+sender+" (Peer)", text, "/?tab=chat&room="+strconv.FormatInt(msg.RoomID, 10))
+			}
+			writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "id": mid})
+		default:
+			writeErr(w, http.StatusBadRequest, "unknown event kind")
+		}
+	default:
+		writeErr(w, http.StatusNotFound, "not found")
+	}
+}

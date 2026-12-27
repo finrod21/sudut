@@ -1,0 +1,274 @@
+// Shared WebRTC 1:1 P2P Voice & Video Call Helper (served at /r/webrtc.js)
+window.PortalCall = (() => {
+  function injectStyles() {
+    if (document.getElementById("pcall-style")) return;
+    const s = document.createElement("style");
+    s.id = "pcall-style";
+    s.textContent = `
+      .pcall-ring { position:fixed; top:calc(14px + env(safe-area-inset-top,0px)); left:50%; transform:translateX(-50%); z-index:120; background:#161b22; border:1px solid #3fb950; color:#e6edf3; padding:12px 16px; border-radius:14px; box-shadow:0 12px 32px rgba(0,0,0,.6); display:flex; align-items:center; gap:12px; width:min(92vw,380px); }
+      .pcall-ring .pc-meta { flex:1; min-width:0; }
+      .pcall-ring .pc-name { font-weight:600; font-size:14px; }
+      .pcall-ring .pc-sub { font-size:12px; color:#8b949e; }
+      .pcall-btn { border:1px solid #30363d; background:#21262d; color:#e6edf3; border-radius:999px; padding:7px 12px; cursor:pointer; font-size:13px; font-weight:600; }
+      .pcall-btn.ok { background:#3fb950; border-color:#3fb950; color:#0d1117; }
+      .pcall-btn.bad { background:#f85149; border-color:#f85149; color:#fff; }
+      .pcall-overlay { position:fixed; right:14px; bottom:calc(14px + env(safe-area-inset-bottom,0px)); z-index:115; width:min(92vw,320px); background:#0d1117; border:1px solid #30363d; border-radius:16px; overflow:hidden; box-shadow:0 14px 36px rgba(0,0,0,.65); display:flex; flex-direction:column; color:#e6edf3; font-family:inherit; }
+      .pcall-overlay.video { width:min(94vw,420px); }
+      .pcall-stage { position:relative; background:#000; min-height:110px; display:flex; align-items:center; justify-content:center; }
+      .pcall-overlay.video .pcall-stage { min-height:240px; }
+      .pcall-remote { width:100%; max-height:60vh; object-fit:cover; display:block; }
+      .pcall-local { position:absolute; right:8px; bottom:8px; width:88px; height:118px; object-fit:cover; border-radius:10px; border:1px solid rgba(255,255,255,.35); background:#111; }
+      .pcall-audio-face { padding:22px 14px; text-align:center; display:flex; flex-direction:column; gap:4px; }
+      .pcall-bar { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 12px; background:#161b22; border-top:1px solid #30363d; }
+      .pcall-controls { display:flex; gap:6px; }
+      .pcall-time { font-size:12px; color:#8b949e; font-variant-numeric:tabular-nums; }
+      .hidden { display:none !important; }
+    `;
+    document.head.appendChild(s);
+  }
+
+  function create(opts) {
+    // opts: { getActor, sendSignal, getICE, onToast }
+    injectStyles();
+    const toast = (m) => (opts.onToast ? opts.onToast(m) : console.log("[call]", m));
+    let pc = null;
+    let localStream = null;
+    let callId = null;
+    let isVideo = false;
+    let peerName = "";
+    let muted = false;
+    let camOff = false;
+    let timer = null;
+    let startAt = 0;
+    let ringEl = null;
+    let uiEl = null;
+    let pendingOffer = null;
+    let pendingICE = [];
+    let audioCtx = null;
+    let ringBeep = null;
+
+    const myName = () => String(opts.getActor() || "Me").trim();
+    const fmtDur = (sec) => `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
+
+    function startBeep() {
+      stopBeep();
+      try {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const beep = () => {
+          if (!audioCtx) return;
+          const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+          o.type = "sine"; o.frequency.value = 520; g.gain.value = 0.06;
+          o.connect(g); g.connect(audioCtx.destination);
+          o.start(); setTimeout(() => { try { o.stop(); } catch {} }, 260);
+        };
+        beep();
+        ringBeep = setInterval(beep, 1600);
+      } catch {}
+    }
+    function stopBeep() {
+      clearInterval(ringBeep); ringBeep = null;
+      if (audioCtx) { try { audioCtx.close(); } catch {} audioCtx = null; }
+    }
+
+    function send(payload) {
+      return opts.sendSignal(Object.assign({ call_id: callId }, payload)).catch(() => {});
+    }
+
+    function cleanup(sendHangup = false) {
+      stopBeep();
+      if (sendHangup && callId) send({ kind: "hangup" });
+      clearInterval(timer); timer = null;
+      if (ringEl) { ringEl.remove(); ringEl = null; }
+      if (uiEl) { uiEl.remove(); uiEl = null; }
+      if (pc) { try { pc.close(); } catch {} pc = null; }
+      if (localStream) { localStream.getTracks().forEach((t) => t.stop()); localStream = null; }
+      callId = null; pendingOffer = null; pendingICE = []; muted = false; camOff = false;
+    }
+
+    function renderActive(statusText) {
+      if (uiEl) uiEl.remove();
+      uiEl = document.createElement("div");
+      uiEl.className = "pcall-overlay" + (isVideo ? " video" : "");
+      uiEl.innerHTML = `
+        <div class="pcall-stage">
+          <video class="pcall-remote${isVideo ? "" : " hidden"}" autoplay playsinline></video>
+          <audio class="pcall-audio" autoplay></audio>
+          ${isVideo ? `<video class="pcall-local" autoplay playsinline muted></video>` : `<div class="pcall-audio-face"><div style="font-size:28px">📞</div><div style="font-weight:600">${peerName || "Call"}</div><div class="pcall-time" id="pcall-status">${statusText}</div></div>`}
+        </div>
+        <div class="pcall-bar">
+          <span class="pcall-time" id="pcall-dur">${statusText}</span>
+          <div class="pcall-controls">
+            <button type="button" class="pcall-btn" id="pcall-mute">Mic</button>
+            ${isVideo ? `<button type="button" class="pcall-btn" id="pcall-cam">Cam</button>` : ""}
+            <button type="button" class="pcall-btn bad" id="pcall-end">End</button>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(uiEl);
+      uiEl.querySelector("#pcall-end").onclick = () => cleanup(true);
+      uiEl.querySelector("#pcall-mute").onclick = (e) => {
+        muted = !muted;
+        localStream?.getAudioTracks().forEach((t) => (t.enabled = !muted));
+        e.target.textContent = muted ? "Muted" : "Mic";
+      };
+      const camBtn = uiEl.querySelector("#pcall-cam");
+      if (camBtn) camBtn.onclick = (e) => {
+        camOff = !camOff;
+        localStream?.getVideoTracks().forEach((t) => (t.enabled = !camOff));
+        e.target.textContent = camOff ? "Cam Off" : "Cam";
+      };
+      if (isVideo && localStream) uiEl.querySelector(".pcall-local").srcObject = localStream;
+    }
+
+    function markConnected() {
+      stopBeep();
+      if (timer) return;
+      startAt = Date.now();
+      const tick = () => {
+        const txt = fmtDur(Math.floor((Date.now() - startAt) / 1000));
+        const d = uiEl?.querySelector("#pcall-dur");
+        const st = uiEl?.querySelector("#pcall-status");
+        if (d) d.textContent = txt;
+        if (st) st.textContent = "Connected";
+      };
+      tick();
+      timer = setInterval(tick, 1000);
+    }
+
+    async function ensurePC() {
+      const iceCfg = await opts.getICE().catch(() => ({ iceServers: [{ urls: "stun:stun.cloudflare.com:3478" }] }));
+      pc = new RTCPeerConnection({ iceServers: iceCfg.iceServers || [{ urls: "stun:stun.cloudflare.com:3478" }] });
+      localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: isVideo });
+      localStream.getTracks().forEach((t) => pc.addTrack(t, localStream));
+      const lv = uiEl?.querySelector(".pcall-local");
+      if (lv) lv.srcObject = localStream;
+      pc.onicecandidate = (e) => { if (e.candidate) send({ kind: "ice", candidate: e.candidate }); };
+      pc.ontrack = (e) => {
+        const stream = e.streams[0];
+        if (isVideo) {
+          const rv = uiEl?.querySelector(".pcall-remote");
+          if (rv) rv.srcObject = stream;
+        } else {
+          const ra = uiEl?.querySelector(".pcall-audio");
+          if (ra) ra.srcObject = stream;
+        }
+        markConnected();
+      };
+      pc.onconnectionstatechange = () => {
+        if (!pc) return;
+        if (pc.connectionState === "connected") markConnected();
+        if (pc.connectionState === "failed") { toast("Call connection failed (strict NAT — add TURN)"); cleanup(true); }
+        if (pc.connectionState === "disconnected" || pc.connectionState === "closed") cleanup(false);
+      };
+    }
+
+    async function startCall(video) {
+      if (callId) { toast("Already in a call"); return; }
+      if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
+        toast("Calls require HTTPS and a modern browser.");
+        return;
+      }
+      callId = "c_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      isVideo = !!video;
+      peerName = "Calling…";
+      renderActive("Ringing…");
+      await send({ kind: "ring", video: isVideo });
+    }
+
+    async function handleSignal(ev) {
+      const sig = ev.signal;
+      if (!sig || !sig.call_id) return;
+      if ((ev.actor || "").toLowerCase() === myName().toLowerCase()) return;
+
+      if (sig.kind === "ring") {
+        if (callId) { send({ kind: "decline", call_id: sig.call_id }); return; }
+        callId = sig.call_id;
+        isVideo = !!sig.video;
+        peerName = ev.actor || "Friend";
+        startBeep();
+        if (ringEl) ringEl.remove();
+        ringEl = document.createElement("div");
+        ringEl.className = "pcall-ring";
+        ringEl.innerHTML = `
+          <div class="pc-meta">
+            <div class="pc-name">${isVideo ? "📹" : "📞"} ${peerName}</div>
+            <div class="pc-sub">Incoming ${isVideo ? "video" : "voice"} call…</div>
+          </div>
+          <button type="button" class="pcall-btn ok" id="pcall-acc">Accept</button>
+          <button type="button" class="pcall-btn bad" id="pcall-dec">Decline</button>
+        `;
+        document.body.appendChild(ringEl);
+        ringEl.querySelector("#pcall-dec").onclick = () => cleanup(true);
+        ringEl.querySelector("#pcall-acc").onclick = async () => {
+          stopBeep();
+          ringEl?.remove(); ringEl = null;
+          renderActive("Connecting…");
+          try {
+            await ensurePC();
+            await send({ kind: "accept", video: isVideo });
+            if (pendingOffer) {
+              await pc.setRemoteDescription(new RTCSessionDescription(pendingOffer));
+              const ans = await pc.createAnswer();
+              await pc.setLocalDescription(ans);
+              await send({ kind: "answer", sdp: pc.localDescription });
+              for (const c of pendingICE) await pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+              pendingICE = [];
+              pendingOffer = null;
+            }
+          } catch (err) {
+            toast("Mic/camera denied or unavailable");
+            cleanup(true);
+          }
+        };
+        return;
+      }
+
+      if (sig.call_id !== callId) return;
+
+      if (sig.kind === "decline") {
+        toast(`${ev.actor || "Peer"} declined the call`);
+        cleanup(false);
+      } else if (sig.kind === "hangup") {
+        toast("Call ended");
+        cleanup(false);
+      } else if (sig.kind === "accept") {
+        peerName = ev.actor || peerName;
+        const st = uiEl?.querySelector("#pcall-dur");
+        if (st) st.textContent = "Connecting…";
+        try {
+          await ensurePC();
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          await send({ kind: "offer", sdp: pc.localDescription });
+        } catch {
+          toast("Mic/camera denied or unavailable");
+          cleanup(true);
+        }
+      } else if (sig.kind === "offer") {
+        if (!pc) { pendingOffer = sig.sdp; return; }
+        await pc.setRemoteDescription(new RTCSessionDescription(sig.sdp));
+        const ans = await pc.createAnswer();
+        await pc.setLocalDescription(ans);
+        await send({ kind: "answer", sdp: pc.localDescription });
+        for (const c of pendingICE) await pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+        pendingICE = [];
+      } else if (sig.kind === "answer") {
+        if (pc) {
+          await pc.setRemoteDescription(new RTCSessionDescription(sig.sdp));
+          for (const c of pendingICE) await pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+          pendingICE = [];
+        }
+      } else if (sig.kind === "ice" && sig.candidate) {
+        if (pc && pc.remoteDescription) {
+          await pc.addIceCandidate(new RTCIceCandidate(sig.candidate)).catch(() => {});
+        } else {
+          pendingICE.push(sig.candidate);
+        }
+      }
+    }
+
+    return { startCall, handleSignal, hangup: () => cleanup(true) };
+  }
+
+  return { create };
+})();
