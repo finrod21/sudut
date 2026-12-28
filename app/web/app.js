@@ -3325,7 +3325,9 @@
     for (const [k, v] of Object.entries(state.chatReadState || {})) {
       if (k.toLowerCase() !== (state.chatSender || "").toLowerCase() && v > maxOther) maxOther = v;
     }
-    const seen = mine && m.id <= maxOther ? `<span class="seen-mark" title="Seen">✓✓</span>` : "";
+    const seen = mine
+      ? (m.id <= maxOther ? `<span class="seen-mark" title="Seen">✓✓</span>` : `<span class="sent-mark" title="Sent">✓</span>`)
+      : "";
     if (m.burn_after_read && !mine && !(state.revealedBurn && state.revealedBurn.has(m.id))) {
       return `<div class="chat-row" data-msg-id="${m.id}"><div class="chat-bubble"><div class="chat-meta"><strong>${esc(m.sender || "Guest")}</strong><span>${esc(ts)}</span></div><button type="button" class="burn-mask" data-reveal-burn="${m.id}">🔥 Burn message — tap to reveal (auto-deletes in 15s)</button></div></div>`;
     }
@@ -4231,9 +4233,18 @@
         typingTimer = setTimeout(() => { const t2 = $("#chat-typing-line"); if (t2) t2.textContent = ""; }, 4000);
       } else if (ev.type === "read" && (ev.actor || "").toLowerCase() !== (state.chatSender || "").toLowerCase()) {
         state.chatReadState[ev.actor] = Math.max(state.chatReadState[ev.actor] || 0, ev.last_read_id || 0);
-        feed.innerHTML = Array.from(msgMap.values()).map((m) => chatMsgHTML(m)).join("");
-        bindMsgActions(feed);
-        feed.scrollTop = feed.scrollHeight;
+        const maxSeen = ev.last_read_id || 0;
+        $$(".chat-row.mine", feed).forEach((row) => {
+          const mid = Number(row.dataset.msgId || 0);
+          if (mid > 0 && mid <= maxSeen) {
+            const sm = $(".sent-mark", row);
+            if (sm) {
+              sm.className = "seen-mark";
+              sm.title = "Seen";
+              sm.textContent = "✓✓";
+            }
+          }
+        });
       } else if (ev.type === "message_updated" && ev.message) {
         msgMap.set(String(ev.message.id), ev.message);
         const existing = $(`[data-msg-id="${ev.message.id}"]`, feed);

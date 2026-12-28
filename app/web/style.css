@@ -565,7 +565,8 @@ body.light .bottom-nav { background: rgba(255, 255, 255, 0.95); }
 .burn-mask { padding: 7px 10px; border-radius: 10px; border: 1px dashed rgba(255,123,0,0.6); background: rgba(255,123,0,0.08); color: #ffb366; font-size: 13px; cursor: pointer; text-align: center; }
 .typing-line { font-size: 11px; color: var(--muted); min-height: 0; line-height: 1.25; padding: 0 4px; font-style: italic; }
 .typing-line:empty { display: none; }
-.seen-mark { color: var(--accent); font-size: 11px; margin-left: 2px; }
+.seen-mark { color: var(--accent); font-size: 11px; margin-left: 2px; font-weight: 700; }
+.sent-mark { color: var(--muted); font-size: 11px; margin-left: 2px; opacity: 0.72; }
 .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; max-height: 62vh; overflow-y: auto; }
 .gallery-item { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--surface-2); display: flex; flex-direction: column; text-decoration: none; color: var(--text); }
 .gallery-item img, .gallery-item video { width: 100%; height: 100px; object-fit: cover; display: block; }

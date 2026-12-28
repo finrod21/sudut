@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -151,5 +152,96 @@ func TestChatRoomArchive(t *testing.T) {
 		if r.ID == rm.ID && r.Archived {
 			t.Fatalf("expected room %d to be unarchived", rm.ID)
 		}
+	}
+}
+
+func TestPeerReadReceiptAndPersistence(t *testing.T) {
+	srvA, _ := newPeerHTTPNode(t, "Alice")
+	srvB, _ := newPeerHTTPNode(t, "Bob")
+
+	// Pair A -> B
+	rrInv := httptest.NewRecorder()
+	srvA.handlePeerInvite(rrInv, httptest.NewRequest(http.MethodPost, "/api/peers/invite", strings.NewReader(`{}`)))
+	var inv struct {
+		PairCode string `json:"pair_code"`
+	}
+	if err := json.Unmarshal(rrInv.Body.Bytes(), &inv); err != nil || inv.PairCode == "" {
+		t.Fatalf("invite failed: %d %s", rrInv.Code, rrInv.Body.String())
+	}
+	pairBody, _ := json.Marshal(map[string]string{"pair_code": inv.PairCode})
+	rrPair := httptest.NewRecorder()
+	srvB.handlePeerPair(rrPair, httptest.NewRequest(http.MethodPost, "/api/peers/pair", bytes.NewReader(pairBody)))
+	if rrPair.Code != http.StatusCreated {
+		t.Fatalf("pair failed: %d %s", rrPair.Code, rrPair.Body.String())
+	}
+
+	peersA, _ := srvA.store.listPeers()
+	peersB, _ := srvB.store.listPeers()
+	roomA := *peersA[0].RoomID
+	roomB := *peersB[0].RoomID
+
+	// A sends a message to B
+	msgA, err := srvA.store.createChatMessageFull(roomA, "Alice", "hello Bob", nil, nil, false)
+	if err != nil {
+		t.Fatalf("createChatMessageFull: %v", err)
+	}
+	srvA.enqueuePeerMessage(msgA)
+
+	// Wait for B to receive it
+	var msgBID int64
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		msgsB, _ := srvB.store.listChatMessages(roomB, "", false, 0, 10)
+		for _, m := range msgsB {
+			if m.Body == "hello Bob" {
+				msgBID = m.ID
+				break
+			}
+		}
+		if msgBID > 0 {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if msgBID == 0 {
+		t.Fatalf("node B never received message from A")
+	}
+
+	// B marks the message as read via API
+	muxB := http.NewServeMux()
+	muxB.HandleFunc("/api/auth/login", srvB.handleLogin)
+	muxB.HandleFunc("/api/chat/rooms/", srvB.requireAuth(srvB.handleChatRoomShares))
+	cookieB := loginCookie(t, muxB, "pass123")
+	readBody, _ := json.Marshal(map[string]any{"actor": "Bob", "last_read_id": msgBID})
+	reqRead := httptest.NewRequest(http.MethodPost, "/api/chat/rooms/"+strconv.FormatInt(roomB, 10)+"/read", bytes.NewReader(readBody))
+	reqRead.Header.Set("Content-Type", "application/json")
+	reqRead.AddCookie(cookieB)
+	rrRead := httptest.NewRecorder()
+	muxB.ServeHTTP(rrRead, reqRead)
+	if rrRead.Code != http.StatusOK {
+		t.Fatalf("read on B failed: %d %s", rrRead.Code, rrRead.Body.String())
+	}
+
+	// Wait for A's SQLite chat_read_state to receive Bob's relayed read receipt mapped to msgA.ID
+	var dbReadID int64
+	deadlineA := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadlineA) {
+		_ = srvA.store.db.QueryRow(`SELECT COALESCE(last_read_id, 0) FROM chat_read_state WHERE room_id = ? AND LOWER(actor) = 'bob'`, roomA).Scan(&dbReadID)
+		if dbReadID >= msgA.ID {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if dbReadID < msgA.ID {
+		t.Fatalf("expected Bob's relayed read receipt in node A SQLite for msg %d, got %d", msgA.ID, dbReadID)
+	}
+
+	// Simulate server restart: clear in-memory map and verify getRoomReadStateDB reloads from SQLite
+	roomReadMu.Lock()
+	roomReadState = map[int64]map[string]int64{}
+	roomReadMu.Unlock()
+	persisted := srvA.store.getRoomReadStateDB(roomA)
+	if persisted["Bob"] < msgA.ID {
+		t.Fatalf("expected persisted read receipt >= %d after restart, got %+v", msgA.ID, persisted)
 	}
 }

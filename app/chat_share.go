@@ -839,14 +839,17 @@ func (srv *Server) handlePublicChatAPI(w http.ResponseWriter, r *http.Request) {
 		if actor == "" {
 			actor = cleanGuestName(body.Sender)
 		}
-		if setRoomRead(sh.RoomID, actor, body.LastReadID) {
+		if srv.store.setRoomReadDB(sh.RoomID, actor, body.LastReadID) {
 			liveChat.publish(ChatEvent{Type: "read", RoomID: sh.RoomID, Actor: actor, LastReadID: body.LastReadID})
+			var readUUID string
+			_ = srv.store.db.QueryRow(`SELECT COALESCE(peer_uuid, '') FROM chat_messages WHERE id = ? AND room_id = ?`, body.LastReadID, sh.RoomID).Scan(&readUUID)
+			go srv.relayPeerRead(sh.RoomID, actor, readUUID)
 		}
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		return
 
 	case "read-state":
-		writeJSON(w, http.StatusOK, getRoomReadState(sh.RoomID))
+		writeJSON(w, http.StatusOK, srv.store.getRoomReadStateDB(sh.RoomID))
 		return
 
 	case "media":

@@ -71,11 +71,12 @@ type peerProfilePayload struct {
 
 type peerInboxEvent struct {
 	EventUUID string              `json:"event_uuid"`
-	Kind      string              `json:"kind"` // message, card_sync, call_signal
+	Kind      string              `json:"kind"` // message, card_sync, call_signal, read
 	Sender    string              `json:"sender,omitempty"`
 	Body      string              `json:"body,omitempty"`
 	Card      *peerProfilePayload `json:"card,omitempty"`
 	Signal    json.RawMessage     `json:"signal,omitempty"`
+	ReadUUID  string              `json:"read_uuid,omitempty"`
 	SentAt    string              `json:"sent_at,omitempty"`
 }
 
@@ -297,6 +298,30 @@ func (srv *Server) relayPeerCallSignal(roomID int64, actor string, sigBytes []by
 		Kind:      "call_signal",
 		Sender:    sender,
 		Signal:    sigBytes,
+		SentAt:    nowISO(),
+	})
+	_, _, _ = srv.postSignedPeer(rec.RemoteURL, "/api/public/chat/peer/"+rec.RemoteToken+"/inbox", rec.SharedSecret, payload)
+}
+
+func (srv *Server) relayPeerRead(roomID int64, actor, readUUID string) {
+	var peerID int64
+	if err := srv.store.db.QueryRow(`SELECT id FROM peer_nodes WHERE room_id = ? AND status = 'active' LIMIT 1`, roomID).Scan(&peerID); err != nil {
+		return
+	}
+	rec, err := srv.store.lookupPeerByID(peerID)
+	if err != nil || rec.Status != "active" || rec.RemoteURL == "" || rec.RemoteToken == "" {
+		return
+	}
+	sender := strings.TrimSpace(actor)
+	if sender == "" || strings.EqualFold(sender, "Me") {
+		sender = srv.store.peerSelfProfile().Name
+	}
+	evUUID, _ := randomHex(12)
+	payload, _ := json.Marshal(peerInboxEvent{
+		EventUUID: evUUID,
+		Kind:      "read",
+		Sender:    sender,
+		ReadUUID:  strings.TrimSpace(readUUID),
 		SentAt:    nowISO(),
 	})
 	_, _, _ = srv.postSignedPeer(rec.RemoteURL, "/api/public/chat/peer/"+rec.RemoteToken+"/inbox", rec.SharedSecret, payload)
@@ -527,6 +552,9 @@ func (srv *Server) enqueuePeerMessage(msg ChatMessage) {
 	evUUID, err := randomHex(16)
 	if err != nil {
 		return
+	}
+	if msg.ID > 0 {
+		_, _ = srv.store.db.Exec(`UPDATE chat_messages SET peer_uuid = ? WHERE id = ? AND (peer_uuid IS NULL OR peer_uuid = '')`, evUUID, msg.ID)
 	}
 	sender := strings.TrimSpace(msg.Sender)
 	if sender == "" || strings.EqualFold(sender, "Me") {
@@ -930,6 +958,28 @@ func (srv *Server) handlePublicPeerAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		switch ev.Kind {
+		case "read":
+			sender := cleanGuestName(ev.Sender)
+			if sender == "" {
+				sender = rec.Name
+			}
+			var targetID int64
+			if ru := strings.TrimSpace(ev.ReadUUID); ru != "" {
+				_ = srv.store.db.QueryRow(`SELECT id FROM chat_messages WHERE room_id = ? AND peer_uuid = ? LIMIT 1`, *rec.RoomID, ru).Scan(&targetID)
+			}
+			if targetID == 0 {
+				// Fallback for messages created before peer_uuid read tracking.
+				_ = srv.store.db.QueryRow(`SELECT COALESCE(MAX(id), 0) FROM chat_messages WHERE room_id = ?`, *rec.RoomID).Scan(&targetID)
+			}
+			if targetID > 0 && srv.store.setRoomReadDB(*rec.RoomID, sender, targetID) {
+				liveChat.publish(ChatEvent{
+					Type:       "read",
+					RoomID:     *rec.RoomID,
+					Actor:      sender,
+					LastReadID: targetID,
+				})
+			}
+			writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		case "card_sync":
 			if ev.Card != nil {
 				srv.store.applyPeerCard(rec, *ev.Card)

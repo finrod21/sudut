@@ -448,6 +448,14 @@ CREATE TABLE IF NOT EXISTS chat_reactions (
 );
 CREATE INDEX IF NOT EXISTS idx_chat_react_msg ON chat_reactions(message_id);
 
+CREATE TABLE IF NOT EXISTS chat_read_state (
+	room_id      INTEGER NOT NULL REFERENCES chat_rooms(id) ON DELETE CASCADE,
+	actor        TEXT NOT NULL,
+	last_read_id INTEGER NOT NULL DEFAULT 0,
+	updated_at   TEXT NOT NULL,
+	PRIMARY KEY (room_id, actor)
+);
+
 CREATE TABLE IF NOT EXISTS wishlist_items (
 	id          INTEGER PRIMARY KEY AUTOINCREMENT,
 	title       TEXT NOT NULL,

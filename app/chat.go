@@ -102,6 +102,47 @@ func getRoomReadState(roomID int64) map[string]int64 {
 	return out
 }
 
+func (s *Store) setRoomReadDB(roomID int64, actor string, msgID int64) bool {
+	actor = cleanGuestName(actor)
+	if roomID <= 0 || actor == "" || msgID <= 0 {
+		return false
+	}
+	var cur int64
+	_ = s.db.QueryRow(`SELECT last_read_id FROM chat_read_state WHERE room_id = ? AND LOWER(actor) = LOWER(?)`, roomID, actor).Scan(&cur)
+	if msgID <= cur {
+		// Keep in-memory cache warmed.
+		if cur > 0 {
+			setRoomRead(roomID, actor, cur)
+		}
+		return false
+	}
+	_, _ = s.db.Exec(
+		`INSERT INTO chat_read_state (room_id, actor, last_read_id, updated_at) VALUES (?, ?, ?, ?)
+		 ON CONFLICT(room_id, actor) DO UPDATE SET last_read_id = MAX(chat_read_state.last_read_id, excluded.last_read_id), updated_at = excluded.updated_at`,
+		roomID, actor, msgID, nowISO(),
+	)
+	setRoomRead(roomID, actor, msgID)
+	return true
+}
+
+func (s *Store) getRoomReadStateDB(roomID int64) map[string]int64 {
+	out := getRoomReadState(roomID)
+	rows, err := s.db.Query(`SELECT actor, last_read_id FROM chat_read_state WHERE room_id = ?`, roomID)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var actor string
+		var id int64
+		if err := rows.Scan(&actor, &id); err == nil && id > out[actor] {
+			out[actor] = id
+			setRoomRead(roomID, actor, id)
+		}
+	}
+	return out
+}
+
 type chatBroker struct {
 	mu      sync.Mutex
 	clients map[chan []byte]struct{}
@@ -812,13 +853,16 @@ func (srv *Server) handleChatRoomByID(w http.ResponseWriter, r *http.Request) {
 			if actor == "" {
 				actor, _ = srv.store.getSetting("owner")
 			}
-			if setRoomRead(id, actor, body.LastReadID) {
+			if srv.store.setRoomReadDB(id, actor, body.LastReadID) {
 				liveChat.publish(ChatEvent{Type: "read", RoomID: id, Actor: actor, LastReadID: body.LastReadID})
+				var readUUID string
+				_ = srv.store.db.QueryRow(`SELECT COALESCE(peer_uuid, '') FROM chat_messages WHERE id = ? AND room_id = ?`, body.LastReadID, id).Scan(&readUUID)
+				go srv.relayPeerRead(id, actor, readUUID)
 			}
 			writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 			return
 		case "read-state":
-			writeJSON(w, http.StatusOK, getRoomReadState(id))
+			writeJSON(w, http.StatusOK, srv.store.getRoomReadStateDB(id))
 			return
 		case "media":
 			items, err := srv.store.listChatRoomMedia(id)
