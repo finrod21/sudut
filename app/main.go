@@ -18,7 +18,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-const portalVersion = "3.7.2"
+const portalVersion = "3.7.3"
 
 //go:embed web/*
 var webFS embed.FS
@@ -292,6 +292,10 @@ func securityHeaders(next http.Handler) http.Handler {
 			w.Header().Set("Referrer-Policy", "no-referrer")
 		} else {
 			w.Header().Set("Referrer-Policy", "same-origin")
+		}
+		if p == "/" || p == "/index.html" || p == "/app.js" || p == "/style.css" || p == "/sw.js" || p == "/webrtc.js" || p == "/r/webrtc.js" {
+			// Ensure browsers, PWAs, and Android WebView always fetch fresh app shell after upgrades.
+			w.Header().Set("Cache-Control", "no-cache, must-revalidate")
 		}
 		next.ServeHTTP(w, r)
 	})
