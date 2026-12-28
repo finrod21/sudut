@@ -1,4 +1,4 @@
-const CACHE = "sudut-shell-v46";
+const CACHE = "sudut-shell-v47";
 const SHELL = ["/", "/style.css", "/app.js", "/manifest.json", "/icon.svg", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/ring-call.mp3", "/ring-alert.mp3"];
 
 self.addEventListener("install", (e) => {
@@ -36,13 +36,17 @@ self.addEventListener("push", (e) => {
   } catch {
     if (e.data) data.body = e.data.text();
   }
+  const title = data.title || "Sudut";
+  const isUrgent = /\[URGENT\]|🚨/i.test(title) || /\[URGENT\]|🚨/i.test(data.body || "");
   e.waitUntil(
-    self.registration.showNotification(data.title || "Sudut", {
+    self.registration.showNotification(title, {
       body: data.body || "",
       icon: "/icon-192.png",
       badge: "/icon-192.png",
-      tag: "sudut-chat",
+      tag: isUrgent ? "sudut-urgent-alert" : "sudut-chat",
       renotify: true,
+      requireInteraction: isUrgent,
+      vibrate: isUrgent ? [400, 150, 400, 150, 600] : [180, 80, 180],
       data: { url: data.url || "/?tab=chat" },
     })
   );

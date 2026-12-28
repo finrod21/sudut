@@ -49,9 +49,40 @@ window.PortalCall = (() => {
     let pendingICE = [];
     let ringBeep = null;
     let ringAudio = null;
+    let alertTitleTimer = null;
+    let alertAgeTimer = null;
+    let alertOrigTitle = "";
+    let alertWakeLock = null;
 
     const myName = () => String(opts.getActor() || "Me").trim();
     const fmtDur = (sec) => `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
+
+    function startAlertExtras(subEl, alertTitle) {
+      stopAlertExtras();
+      alertOrigTitle = document.title;
+      let flash = false;
+      alertTitleTimer = setInterval(() => {
+        flash = !flash;
+        document.title = flash ? "🚨 URGENT ALERT — Sudut" : alertOrigTitle;
+      }, 850);
+      const startedAt = Date.now();
+      const paintAge = () => {
+        if (!subEl) return;
+        const sec = Math.floor((Date.now() - startedAt) / 1000);
+        subEl.textContent = sec >= 2 ? `${alertTitle} · ringing ${fmtDur(sec)}` : alertTitle;
+      };
+      paintAge();
+      alertAgeTimer = setInterval(paintAge, 1000);
+      if (navigator.wakeLock?.request) {
+        navigator.wakeLock.request("screen").then((wl) => { alertWakeLock = wl; }).catch(() => {});
+      }
+    }
+    function stopAlertExtras() {
+      if (alertTitleTimer) { clearInterval(alertTitleTimer); alertTitleTimer = null; }
+      if (alertAgeTimer) { clearInterval(alertAgeTimer); alertAgeTimer = null; }
+      if (alertOrigTitle) { document.title = alertOrigTitle; alertOrigTitle = ""; }
+      if (alertWakeLock) { try { alertWakeLock.release(); } catch {} alertWakeLock = null; }
+    }
 
     function startBeep(mode = "call") {
       stopBeep();
@@ -64,20 +95,21 @@ window.PortalCall = (() => {
           const src = mode === "alert" ? "/ring-alert.mp3" : "/ring-call.mp3";
           ringAudio = new Audio(src);
           ringAudio.loop = true;
-          ringAudio.volume = mode === "alert" ? 0.85 : 0.65;
+          ringAudio.volume = mode === "alert" ? 1.0 : 0.65;
           ringAudio.play().catch(() => {});
         } catch {}
       }
       // Keep Android vibration-only to avoid Android 12 AAudio/AudioTrack crashes during WebRTC calls
       const pulse = () => {
         try {
-          if (navigator.vibrate) navigator.vibrate(mode === "alert" ? [280, 100, 280] : [220, 120, 220]);
+          if (navigator.vibrate) navigator.vibrate(mode === "alert" ? [320, 120, 320, 120, 480] : [220, 120, 220]);
         } catch {}
       };
       pulse();
       ringBeep = setInterval(pulse, mode === "alert" ? 1600 : 2600);
     }
     function stopBeep() {
+      stopAlertExtras();
       if (ringAudio) {
         try { ringAudio.pause(); ringAudio.currentTime = 0; } catch {}
         ringAudio = null;
@@ -297,8 +329,10 @@ window.PortalCall = (() => {
           <button type="button" class="pcall-btn bad" id="palert-dis">Dismiss</button>
         `;
         ringEl.querySelector("#palert-name").textContent = "🚨 " + alertSender;
-        ringEl.querySelector("#palert-sub").textContent = alertTitle;
+        const alertSubEl = ringEl.querySelector("#palert-sub");
+        alertSubEl.textContent = alertTitle;
         document.body.appendChild(ringEl);
+        startAlertExtras(alertSubEl, alertTitle);
         const closeAlert = () => {
           stopBeep();
           ringEl?.remove();
