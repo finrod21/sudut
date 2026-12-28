@@ -1054,7 +1054,7 @@
               <option value="secret" ${c.kind === "secret" ? "selected" : ""}>Secret (masked)</option>
             </select>
           </label>
-          <label>Tags <input name="tags" value="${esc(c.tags)}" placeholder="stb, ssh, wifi" /></label>
+          <label>Tags <input name="tags" value="${esc(c.tags)}" placeholder="server, ssh, wifi" /></label>
         </div>
         <div class="row">
           <label class="check-label"><input type="checkbox" name="pinned" ${c.pinned ? "checked" : ""} /> Pin to top</label>
@@ -2085,7 +2085,7 @@
     } else if (pt === "files") {
       tabBody = `
         <div class="row-between"><h3>Attachments (${data.files.length})</h3></div>
-        <div class="dropzone" id="person-dropzone">Tap or drop a file/photo to attach to ${esc(p.name)} (max 200 MB · streamed to ext4 HDD)<input type="file" id="person-file-input" class="hidden" /></div>
+        <div class="dropzone" id="person-dropzone">Tap or drop a file/photo to attach to ${esc(p.name)} (max 200 MB · streamed directly to storage)<input type="file" id="person-file-input" class="hidden" /></div>
         <div class="grid">${data.files.length ? data.files.map((f) => fileRowHTML(f)).join("") : ""}</div>`;
     }
 
@@ -3098,14 +3098,15 @@
     zone.ondrop = (e) => { e.preventDefault(); zone.classList.remove("drag"); upload(e.dataTransfer.files[0]); };
   }
 
-  function hddBarHTML(hdd, label = "ext4 HDD Storage") {
+  function hddBarHTML(hdd, label = "Storage") {
     if (!hdd || !hdd.total_bytes) return "";
     const pct = Math.min(100, (hdd.used_bytes / hdd.total_bytes) * 100);
     const cls = pct >= 90 ? "danger" : pct >= 75 ? "warn" : "ok";
+    const pathSpan = hdd.path ? ` <span class="muted mono">${esc(hdd.path)}</span>` : "";
     return `
       <div class="card">
         <div class="row-between small" style="margin-bottom:6px">
-          <span><strong>${esc(label)}</strong> <span class="muted mono">${esc(hdd.path)}</span></span>
+          <span><strong>${esc(label)}</strong>${pathSpan}</span>
           <span>${fmtBytes(hdd.used_bytes)} / ${fmtBytes(hdd.total_bytes)} (${fmtBytes(hdd.free_bytes)} free)</span>
         </div>
         <div class="bar-track"><div class="bar-fill ${cls}" style="width:${pct.toFixed(1)}%"></div></div>
@@ -3373,7 +3374,7 @@
       const supported = "serviceWorker" in navigator && "PushManager" in window && window.isSecureContext;
       openModal("Lock-Screen Web Push", `
         <div class="form-stack">
-          <p class="small muted" style="margin:0">100% self-hosted VAPID push straight from your STB to this device (no Telegram or third-party bots).</p>
+          <p class="small muted" style="margin:0">100% self-hosted VAPID push straight from your Sudut instance to this device (no Telegram or third-party bots).</p>
           <div class="small">Subscribed devices: <strong>${pk.sub_count || 0}</strong></div>
           ${supported ? `
             <div class="row" style="gap:8px;flex-wrap:wrap">
@@ -3971,7 +3972,7 @@
     const tooBig = (file.size_bytes || 0) > 20 * 1024 * 1024;
     openModal(`Share ${file.orig_name}`, `
       <div class="form-stack">
-        <p class="small muted" style="margin:0">${fmtBytes(file.size_bytes)} · ${esc(file.mime_type)} · Public embed links stream directly from HDD (20 MB cap).</p>
+        <p class="small muted" style="margin:0">${fmtBytes(file.size_bytes)} · ${esc(file.mime_type)} · Public embed links stream directly from storage (20 MB cap).</p>
         ${fullUrl ? `
           <div class="token-once" style="display:flex;flex-direction:column;gap:10px;align-items:center;text-align:center">
             <img src="${qrSrc}" alt="File QR" style="width:170px;height:170px;background:#fff;border-radius:10px;padding:6px" />
@@ -4170,7 +4171,7 @@
     const qrSrc = fullUrl ? `/api/qr/render?size=640&text=${encodeURIComponent(fullUrl)}` : "";
     openModal("Secret Drop Box", `
       <div class="form-stack">
-        <p class="small muted" style="margin:0">Give someone a one-way link to send text/links (to <strong>Clips</strong>) or files ≤20 MB (to <strong>Files</strong>) without login or NetBird.</p>
+        <p class="small muted" style="margin:0">Give someone a one-way link to send text/links (to <strong>Clips</strong>) or files ≤20 MB (to <strong>Files</strong>) without creating an account.</p>
         ${fullUrl ? `
           <div class="token-once" style="display:flex;flex-direction:column;gap:8px;align-items:center;text-align:center">
             <img src="${qrSrc}" style="width:160px;height:160px;background:#fff;border-radius:10px;padding:6px" alt="Drop QR" />
@@ -4231,15 +4232,22 @@
     const el = $("#content");
     const [items, health] = await Promise.all([api("/api/files"), api("/api/health")]);
     const fileMap = new Map(items.map((f) => [f.id, f]));
+    const hasQuota = Number(health.storage_limit_bytes || 0) > 0;
+    const maxMB = hasQuota
+      ? Math.min(health.max_upload_mb || 200, Math.max(1, Math.floor(Number(health.storage_limit_bytes) / (1024 * 1024))))
+      : (health.max_upload_mb || 200);
+    const streamNote = hasQuota || !health.hdd?.path
+      ? "Streamed straight to storage · Zero RAM buffering"
+      : `Streamed straight to disk (${esc(health.hdd.path)}/uploads/) · Zero RAM buffering`;
     el.innerHTML = `
-      ${hddBarHTML(health.hdd, "Persistent HDD")}
+      ${hddBarHTML(health.hdd, hasQuota ? "Workspace Storage" : "Persistent Storage")}
       <div class="toolbar">
-        <span class="small muted">Private HDD uploads · public share links capped at 20 MB</span>
+        <span class="small muted">Private uploads · public share links capped at 20 MB</span>
         <button id="files-dropbox-btn" class="btn">📥 Drop Box</button>
       </div>
       <div class="dropzone" id="main-dropzone">
-        <strong>Drop a file or photo here</strong> — or tap to pick (max ${health.max_upload_mb || 200} MB)<br />
-        <span class="small muted">Streamed straight to disk (${esc(health.hdd?.path || "./data")}/uploads/) · Zero RAM buffering</span>
+        <strong>Drop a file or photo here</strong> — or tap to pick (max ${maxMB} MB)<br />
+        <span class="small muted">${streamNote}</span>
         <input type="file" id="main-file-input" class="hidden" />
       </div>
       <div class="grid">${items.length ? items.map((f) => fileRowHTML(f)).join("") : `<div class="card empty">No files dropped yet.</div>`}</div>
@@ -4362,26 +4370,36 @@
         <div class="small muted" id="exit-ip-result"></div>
       </div>` : ""}
 
-      ${hddBarHTML(health.hdd, "ext4 HDD Storage")}
+      ${(() => {
+        const hasQuota = Number(health.storage_limit_bytes || 0) > 0;
+        const showHost = !hasQuota || Boolean(sys.kernel || sys.mem_total_kb || (sys.services || []).length);
+        const showRclone = Boolean(rc.installed || !hasQuota);
+        return `
+      ${hddBarHTML(health.hdd, hasQuota ? "Workspace Storage" : "Persistent Storage")}
 
       <div class="grid cols-2">
         <div class="card form-stack">
-          <h3>Server & STB Health</h3>
+          <h3>${hasQuota ? "Workspace Status" : "Server Health"}</h3>
           <div class="fact-grid">
-            <div class="fact-box"><div class="k">Portal Version</div><div>v${esc(health.version)}</div></div>
-            <div class="fact-box"><div class="k">Portal RAM (RSS)</div><div>${(health.rss_kb / 1024).toFixed(1)} MB</div></div>
+            <div class="fact-box"><div class="k">Sudut Version</div><div>v${esc(health.version)}</div></div>
+            ${showHost ? `
+            <div class="fact-box"><div class="k">App RAM (RSS)</div><div>${(health.rss_kb / 1024).toFixed(1)} MB</div></div>
             <div class="fact-box"><div class="k">Host RAM Avail</div><div>${sys.mem_avail_kb ? `${(sys.mem_avail_kb / 1024).toFixed(0)} / ${(sys.mem_total_kb / 1024).toFixed(0)} MB${hostRamPct ? ` (${hostRamPct}% used)` : ""}` : "—"}</div></div>
             <div class="fact-box"><div class="k">CPU Temp</div><div>${sys.cpu_temp_c != null ? `${sys.cpu_temp_c.toFixed(1)} °C` : "—"}</div></div>
             <div class="fact-box"><div class="k">Load Avg</div><div class="mono">${esc(sys.load_avg || "—")}</div></div>
             <div class="fact-box"><div class="k">Sys Uptime</div><div>${fmtUptime(sys.sys_uptime_sec || health.uptime_sec)}</div></div>
             <div class="fact-box"><div class="k">SQLite DB</div><div>${fmtBytes(health.db_bytes)}</div></div>
             <div class="fact-box"><div class="k">Uploads / Backups</div><div>${fmtBytes(health.uploads_bytes)} / ${fmtBytes(health.backups_bytes)}</div></div>
-            <div class="fact-box"><div class="k">Kernel / Arch</div><div class="small mono">${esc((sys.kernel || "").split("-")[0] || "—")} / ${esc(sys.arch || "—")}</div></div>
+            <div class="fact-box"><div class="k">Kernel / Arch</div><div class="small mono">${esc((sys.kernel || "").split("-")[0] || "—")} / ${esc(sys.arch || "—")}</div></div>` : `
+            <div class="fact-box"><div class="k">Uptime</div><div>${fmtUptime(health.uptime_sec)}</div></div>
+            <div class="fact-box"><div class="k">Database</div><div>${fmtBytes(health.db_bytes)}</div></div>
+            <div class="fact-box"><div class="k">Uploads</div><div>${fmtBytes(health.uploads_bytes)}</div></div>
+            <div class="fact-box"><div class="k">Backups</div><div>${fmtBytes(health.backups_bytes)}</div></div>`}
           </div>
-          ${(sys.services || []).length ? `<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:4px">${sys.services.map((s) => `<span class="svc-pill"><span class="svc-dot${s.running ? " up" : ""}"></span>${esc(s.name)}</span>`).join("")}</div>` : ""}
-          ${(sys.storage_alerts || []).length
-            ? `<div class="alert-box"><strong>⚠ USB / Storage Alert:</strong><br/>${sys.storage_alerts.map((a) => esc(a)).join("<br/>")}</div>`
-            : `<div class="ok-box">✓ Storage & USB clean (mount rw, no recent I/O or disconnect errors)</div>`}
+          ${showHost && (sys.services || []).length ? `<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:4px">${sys.services.map((s) => `<span class="svc-pill"><span class="svc-dot${s.running ? " up" : ""}"></span>${esc(s.name)}</span>`).join("")}</div>` : ""}
+          ${showHost ? ((sys.storage_alerts || []).length
+            ? `<div class="alert-box"><strong>⚠ Storage Alert:</strong><br/>${sys.storage_alerts.map((a) => esc(a)).join("<br/>")}</div>`
+            : `<div class="ok-box">✓ Storage clean (mount rw, no recent I/O errors)</div>`) : ""}
         </div>
 
         <div class="card form-stack">
@@ -4395,11 +4413,12 @@
                   </div>`).join("")
               : `<div class="small muted">No backups yet.</div>`}
           </div>
+          ${showRclone ? `
           <hr style="border:none;border-top:1px solid var(--border);margin:4px 0" />
-          <h3 style="margin:0">Off-STB Backup Sync (rclone)</h3>
+          <h3 style="margin:0">Remote Backup Sync (rclone)</h3>
           <div class="small muted">${rc.installed ? (rc.remotes.length ? `Detected remotes: ${rc.remotes.map((r) => `<code>${esc(r)}</code>`).join(", ")}` : "rclone installed — configure a remote (e.g. encrypted Google Drive) via <code>rclone config</code>.") : "rclone not found on PATH."}</div>
           <form id="rclone-form" class="form-stack">
-            <input name="remote" value="${esc(rc.remote || "")}" placeholder="e.g. gdrive-crypt:portal-backups" />
+            <input name="remote" value="${esc(rc.remote || "")}" placeholder="e.g. gdrive-crypt:sudut-backups" />
             <div class="row">
               <label class="check-label small"><input type="checkbox" name="sync_uploads" ${rc.sync_uploads ? "checked" : ""} /> Include uploads/</label>
               <label class="check-label small"><input type="checkbox" name="auto_sync" ${rc.auto_sync ? "checked" : ""} /> Auto-sync daily</label>
@@ -4409,9 +4428,10 @@
               <button type="button" id="rclone-sync-btn" class="btn sm primary" ${!rc.installed || !rc.remote ? "disabled" : ""}>${rc.running ? "Syncing…" : "Sync Now"}</button>
             </div>
           </form>
-          ${rc.last_sync ? `<div class="small muted">Last sync: ${esc(rc.last_sync.slice(0, 19).replace("T", " "))} — ${esc(rc.last_status || "")}</div>` : ""}
+          ${rc.last_sync ? `<div class="small muted">Last sync: ${esc(rc.last_sync.slice(0, 19).replace("T", " "))} — ${esc(rc.last_status || "")}</div>` : ""}` : ""}
         </div>
-      </div>
+      </div>`;
+      })()}
     `;
 
     $$("[data-exit-mode]", el).forEach((b) => (b.onclick = async () => {
@@ -4481,7 +4501,8 @@
     };
     $$("[data-del-habit]", el).forEach((b) => (b.onclick = async () => { if (confirm("Delete habit & history?")) { await api(`/api/habits/${b.dataset.delHabit}`, { method: "DELETE" }); renderSettings(); } }));
     $("#backup-now-btn").onclick = async () => { await api("/api/backups", { method: "POST" }); toast("Backup created"); renderSettings(); };
-    $("#rclone-form").onsubmit = async (e) => {
+    const rcloneForm = $("#rclone-form");
+    if (rcloneForm) rcloneForm.onsubmit = async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
       try {
@@ -4490,7 +4511,8 @@
         renderSettings();
       } catch (err) { toast(err.message); }
     };
-    $("#rclone-sync-btn").onclick = async () => {
+    const rcloneSyncBtn = $("#rclone-sync-btn");
+    if (rcloneSyncBtn) rcloneSyncBtn.onclick = async () => {
       toast("Syncing backup via rclone…");
       try {
         const res = await api("/api/backups/rclone/sync", { method: "POST" });

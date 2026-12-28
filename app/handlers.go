@@ -2124,22 +2124,44 @@ func (srv *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	stats, _ := srv.store.stats()
 	dataDir := filepath.Dir(srv.store.dbPath)
 	hdd := diskUsage(dataDir)
-	sys := readSystemInfo(dataDir)
+	limitBytes := srv.store.storageLimitBytes
+	usedBytes := srv.store.usedStorageBytes()
+	var freeBytes int64
+	if limitBytes > 0 {
+		freeBytes = limitBytes - usedBytes
+		if freeBytes < 0 {
+			freeBytes = 0
+		}
+		// Quota-enforced instance: report quota instead of host disk size/path.
+		hdd = DiskUsage{
+			Path:       "",
+			TotalBytes: uint64(limitBytes),
+			UsedBytes:  uint64(usedBytes),
+			FreeBytes:  uint64(freeBytes),
+		}
+	}
+	sys := SystemInfo{StorageAlerts: []string{}, Services: []ServiceState{}}
+	if limitBytes == 0 || envEnabled("PORTAL_ENABLE_STB_TOOLS") {
+		sys = readSystemInfo(dataDir)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"version":       portalVersion,
-		"uptime_sec":    int64(time.Since(srv.startedAt).Seconds()),
-		"rss_kb":        readSelfRSSKB(),
-		"go_alloc_kb":   ms.Alloc / 1024,
-		"go_sys_kb":     ms.Sys / 1024,
-		"goroutines":    runtime.NumGoroutine(),
-		"db_bytes":      dbSize,
-		"uploads_bytes": dirSizeBytes(srv.store.uploadsDir),
-		"backups_bytes": dirSizeBytes(srv.store.backupsDir),
-		"max_upload_mb": maxUploadBytes / (1 << 20),
-		"hdd":           hdd,
-		"system":        sys,
-		"backups":       backups,
-		"stats":         stats,
+		"version":             portalVersion,
+		"uptime_sec":          int64(time.Since(srv.startedAt).Seconds()),
+		"rss_kb":              readSelfRSSKB(),
+		"go_alloc_kb":         ms.Alloc / 1024,
+		"go_sys_kb":           ms.Sys / 1024,
+		"goroutines":          runtime.NumGoroutine(),
+		"db_bytes":            dbSize,
+		"uploads_bytes":       dirSizeBytes(srv.store.uploadsDir),
+		"backups_bytes":       dirSizeBytes(srv.store.backupsDir),
+		"max_upload_mb":       maxUploadBytes / (1 << 20),
+		"storage_limit_bytes": limitBytes,
+		"storage_used_bytes":  usedBytes,
+		"storage_free_bytes":  freeBytes,
+		"hdd":                 hdd,
+		"system":              sys,
+		"backups":             backups,
+		"stats":               stats,
 	})
 }
 

@@ -1,4 +1,4 @@
-const CACHE = "sudut-shell-v31";
+const CACHE = "sudut-shell-v33";
 const SHELL = ["/", "/style.css", "/app.js", "/manifest.json", "/icon.svg"];
 
 self.addEventListener("install", (e) => {
@@ -41,7 +41,7 @@ self.addEventListener("push", (e) => {
       body: data.body || "",
       icon: "/icon.svg",
       badge: "/icon.svg",
-      tag: "portal-chat",
+      tag: "sudut-chat",
       renotify: true,
       data: { url: data.url || "/?tab=chat" },
     })
