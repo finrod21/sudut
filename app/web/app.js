@@ -1731,9 +1731,13 @@
     const defaultBase = me?.public_url || location.origin;
     const pairCode = inviteInfo?.pair_code || "";
     const qrSrc = pairCode ? `/api/qr/render?size=640&text=${encodeURIComponent(pairCode)}` : "";
-    openModal("Sudut-to-Sudut Peers", `
+    openModal("Add Friend / Connect", `
       <div class="form-stack">
-        <p class="small muted" style="margin:0">Connect two independent <strong>Sudut</strong> nodes (VPS ↔ VPS, or VPS ↔ home STB) with HMAC-SHA256 signed webhooks and offline retry queue.</p>
+        <div class="row" style="gap:6px">
+          <button type="button" class="btn xs" id="sw-to-guest" style="flex:1">👤 Guest (no Sudut)</button>
+          <button type="button" class="btn xs primary" id="sw-to-peer" style="flex:1">🌐 Has Sudut (Peer)</button>
+        </div>
+        <p class="small muted" style="margin:0">Connect two independent <strong>Sudut</strong> nodes with HMAC-SHA256 signed webhooks and offline retry queue.</p>
         ${pairCode ? `
           <div class="token-once" style="display:flex;flex-direction:column;gap:8px;align-items:center;text-align:center">
             <img src="${qrSrc}" alt="Peer Pairing QR" style="width:170px;height:170px;background:#fff;border-radius:10px;padding:6px" />
@@ -1770,6 +1774,7 @@
         </div>
       </div>
     `);
+    if ($("#sw-to-guest")) $("#sw-to-guest").onclick = () => openFriendInviteModal();
     if ($("#copy-peer-code")) $("#copy-peer-code").onclick = () => copyText(pairCode);
     $("#peer-invite-form").onsubmit = async (e) => {
       e.preventDefault();
@@ -1811,9 +1816,13 @@
     const publicBase = (createdInfo?.public_url || me?.public_url || location.origin).replace(/\/+$/, "");
     const fullUrl = createdInfo ? (createdInfo.url || `${publicBase}${createdInfo.url_path}`) : "";
     const qrSrc = fullUrl ? `/api/qr/render?size=640&text=${encodeURIComponent(fullUrl)}` : "";
-    openModal("Friend Invite QR", `
+    openModal("Add Friend / Connect", `
       <div class="form-stack">
-        <p class="small muted" style="margin:0">When a friend scans this QR, they register their name (plus optional birthday/contact) → auto-added to <strong>People</strong> + gets their own private <strong>1:1 DM room</strong> locked to their name.</p>
+        <div class="row" style="gap:6px">
+          <button type="button" class="btn xs primary" id="sw-to-guest" style="flex:1">👤 Guest (no Sudut)</button>
+          <button type="button" class="btn xs" id="sw-to-peer" style="flex:1">🌐 Has Sudut (Peer)</button>
+        </div>
+        <p class="small muted" style="margin:0">For friends <strong>without</strong> Sudut: scanning this QR adds them to <strong>People</strong> and creates a private <strong>1:1 DM room</strong> locked to their name.</p>
         ${fullUrl ? `
           <div class="token-once" style="display:flex;flex-direction:column;gap:10px;align-items:center;text-align:center">
             <img src="${qrSrc}" alt="Friend Invite QR" style="width:210px;height:210px;background:#fff;border-radius:10px;padding:6px" />
@@ -1866,6 +1875,7 @@
         </div>
       </div>
     `);
+    if ($("#sw-to-peer")) $("#sw-to-peer").onclick = () => openPeersModal();
     if ($("#copy-inv-url")) $("#copy-inv-url").onclick = () => copyText(fullUrl);
     if ($("#fs-inv-qr")) $("#fs-inv-qr").onclick = () => {
       const ov = document.createElement("div");
@@ -3221,7 +3231,7 @@
           <div class="chat-rooms">
             ${rooms.map((r) => `
               <span class="chat-room-chip${r.id === state.chatRoomId ? " active" : ""}" data-room-id="${r.id}">
-                #${esc(r.name)} <span class="muted">(${r.msg_count})</span>
+                ${r.is_peer ? `<span title="Peered Sudut node">🌐</span>` : ""}#${esc(r.name)} <span class="muted">(${r.msg_count})</span>
                 ${state.chatUnread[r.id] > 0 ? `<span class="chat-unread">${state.chatUnread[r.id]}</span>` : ""}
                 ${rooms.length > 1 ? `<span class="del-x" data-del-room="${r.id}" title="Delete room">✕</span>` : ""}
               </span>`).join("")}
@@ -3302,7 +3312,7 @@
         if (!hits.length) return `<div class="small muted" style="padding:12px 4px;text-align:center">No rooms match "${esc(q)}"</div>`;
         return hits.map((r) => `
           <button type="button" class="chat-jump-item${r.id === state.chatRoomId ? " active" : ""}" data-jump-room="${r.id}">
-            <span><strong>#${esc(r.name)}</strong> <span class="muted small">(${r.msg_count})</span></span>
+            <span>${r.is_peer ? `<span title="Peered Sudut node">🌐</span> ` : ""}<strong>#${esc(r.name)}</strong> <span class="muted small">(${r.msg_count})</span></span>
             ${state.chatUnread[r.id] > 0 ? `<span class="chat-unread">${state.chatUnread[r.id]}</span>` : (r.id === state.chatRoomId ? `<span class="small muted">current</span>` : "")}
           </button>`).join("");
       };

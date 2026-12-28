@@ -66,4 +66,16 @@ func TestWebRTCSignalingAndICE(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("expected 200 owner accept, got %d %s", rr.Code, rr.Body.String())
 	}
+
+	// 7. Ephemeral coturn HMAC-SHA1 credential minting via TURN_URL + TURN_SECRET
+	t.Setenv("TURN_URL", "turn:turn.example.com:3478")
+	t.Setenv("TURN_SECRET", "super-secret-coturn-key")
+	ice := srv.buildICEServers()
+	if hasTurn, _ := ice["turn"].(bool); !hasTurn {
+		t.Fatalf("expected turn=true with TURN_URL+TURN_SECRET, got %+v", ice)
+	}
+	rawIce, _ := json.Marshal(ice)
+	if !strings.Contains(string(rawIce), "turn:turn.example.com:3478") || strings.Contains(string(rawIce), "super-secret-coturn-key") {
+		t.Fatalf("unexpected coturn ICE payload (leaked secret or missing URL): %s", string(rawIce))
+	}
 }

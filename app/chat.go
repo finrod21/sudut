@@ -25,6 +25,7 @@ type ChatRoom struct {
 	BGFileID    *int64 `json:"bg_file_id,omitempty"`
 	BGDim       string `json:"bg_dim,omitempty"`
 	TTLSeconds  int    `json:"ttl_seconds"`
+	IsPeer      bool   `json:"is_peer"`
 	CreatedAt   string `json:"created_at"`
 }
 
@@ -163,7 +164,8 @@ func (s *Store) listChatRooms() ([]ChatRoom, error) {
 		       COALESCE((SELECT CASE WHEN cm.burn_after_read = 1 THEN '🔥 Burn message' WHEN cm.body != '' THEN cm.body ELSE COALESCE(f.orig_name, '[media]') END
 		                 FROM chat_messages cm LEFT JOIN files f ON f.id = cm.file_id
 		                 WHERE cm.room_id = r.id ORDER BY cm.id DESC LIMIT 1), ''),
-		       COALESCE(MAX(m.created_at), '')
+		       COALESCE(MAX(m.created_at), ''),
+		       EXISTS(SELECT 1 FROM peer_nodes pn WHERE pn.room_id = r.id AND pn.status = 'active')
 		FROM chat_rooms r
 		LEFT JOIN chat_messages m ON m.room_id = r.id
 		GROUP BY r.id
@@ -176,9 +178,11 @@ func (s *Store) listChatRooms() ([]ChatRoom, error) {
 	for rows.Next() {
 		var rm ChatRoom
 		var bgID sql.NullInt64
-		if err := rows.Scan(&rm.ID, &rm.Name, &bgID, &rm.BGDim, &rm.TTLSeconds, &rm.CreatedAt, &rm.MsgCount, &rm.LastMessage, &rm.LastAt); err != nil {
+		var isPeerInt int
+		if err := rows.Scan(&rm.ID, &rm.Name, &bgID, &rm.BGDim, &rm.TTLSeconds, &rm.CreatedAt, &rm.MsgCount, &rm.LastMessage, &rm.LastAt, &isPeerInt); err != nil {
 			return nil, err
 		}
+		rm.IsPeer = isPeerInt == 1
 		if bgID.Valid {
 			v := bgID.Int64
 			rm.BGFileID = &v

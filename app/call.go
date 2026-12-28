@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/sha1"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -40,6 +43,24 @@ func (srv *Server) buildICEServers() map[string]any {
 	apiTok := strings.TrimSpace(os.Getenv("CF_TURN_API_TOKEN"))
 	if apiTok == "" {
 		apiTok, _ = srv.store.getSetting("cf_turn_api_token")
+	}
+
+	// Ephemeral coturn HMAC-SHA1 credentials (TURN_URL + TURN_SECRET env vars)
+	if keyID == "" || apiTok == "" {
+		envTurnURL := strings.TrimSpace(os.Getenv("TURN_URL"))
+		envTurnSecret := strings.TrimSpace(os.Getenv("TURN_SECRET"))
+		if envTurnURL != "" && envTurnSecret != "" {
+			user := strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10) + ":sudut"
+			mac := hmac.New(sha1.New, []byte(envTurnSecret))
+			mac.Write([]byte(user))
+			pass := base64.StdEncoding.EncodeToString(mac.Sum(nil))
+			entry := map[string]any{
+				"urls":       []string{envTurnURL},
+				"username":   user,
+				"credential": pass,
+			}
+			return map[string]any{"iceServers": append(fallback, entry), "turn": true}
+		}
 	}
 
 	// Custom static TURN fallback if configured
