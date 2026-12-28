@@ -2,9 +2,14 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -152,5 +157,118 @@ func TestTwoNodeSudutPeeringAndIdempotency(t *testing.T) {
 		case <-deadline:
 			t.Fatalf("timed out waiting for cross-node call_signal on Node B")
 		}
+	}
+}
+
+func TestPeerMediaTransfer(t *testing.T) {
+	srvA, _ := newPeerHTTPNode(t, "Alice")
+	srvB, tsB := newPeerHTTPNode(t, "Bob")
+	hB := tsB.Config.Handler
+
+	// Pair A -> B
+	rrInv := httptest.NewRecorder()
+	srvA.handlePeerInvite(rrInv, httptest.NewRequest(http.MethodPost, "/api/peers/invite", strings.NewReader(`{}`)))
+	var inv struct {
+		PairCode string `json:"pair_code"`
+	}
+	_ = json.Unmarshal(rrInv.Body.Bytes(), &inv)
+	pairBody, _ := json.Marshal(map[string]string{"pair_code": inv.PairCode})
+	rrPair := httptest.NewRecorder()
+	srvB.handlePeerPair(rrPair, httptest.NewRequest(http.MethodPost, "/api/peers/pair", bytes.NewReader(pairBody)))
+	if rrPair.Code != http.StatusCreated {
+		t.Fatalf("pair failed: %d %s", rrPair.Code, rrPair.Body.String())
+	}
+	peersA, _ := srvA.store.listPeers()
+	peersB, _ := srvB.store.listPeers()
+	if len(peersA) != 1 || len(peersB) != 1 {
+		t.Fatalf("expected 1 peer each")
+	}
+
+	// Build a minimal PNG file on Node A
+	pngBytes := []byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 'I', 'H', 'D', 'R'}
+	storedName := "test_peer_img.png"
+	if err := os.WriteFile(filepath.Join(srvA.store.uploadsDir, storedName), pngBytes, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	fileRecA, err := srvA.store.addFileRecord(FileItem{
+		OrigName: "hello.png", StoredName: storedName, MimeType: "image/png", SizeBytes: int64(len(pngBytes)), EntityType: "chat", EntityID: *peersA[0].RoomID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgA, err := srvA.store.createChatMessageFull(*peersA[0].RoomID, "Alice", "check this photo", &fileRecA.ID, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Send synchronously via sendPeerMediaMessage
+	recA, _ := srvA.store.lookupPeerByID(peersA[0].ID)
+	srvA.sendPeerMediaMessage(recA, "media-uuid-001", "Alice", msgA)
+
+	// Verify Node B received the actual image + caption
+	msgsB, err := srvB.store.listChatMessages(*peersB[0].RoomID, "", false, 0, 20)
+	if err != nil || len(msgsB) == 0 {
+		t.Fatalf("expected message on B, got len=%d err=%v", len(msgsB), err)
+	}
+	got := msgsB[len(msgsB)-1]
+	if got.File == nil || got.Body != "check this photo" || got.Sender != "Alice" {
+		t.Fatalf("unexpected message on B: %+v", got)
+	}
+	savedBytes, err := os.ReadFile(filepath.Join(srvB.store.uploadsDir, got.File.StoredName))
+	if err != nil || !bytes.Equal(savedBytes, pngBytes) {
+		t.Fatalf("file bytes mismatch on B: err=%v len=%d", err, len(savedBytes))
+	}
+
+	// Duplicate event_uuid returns 200 duplicate without second file
+	sum := sha256.Sum256(pngBytes)
+	shaHex := hex.EncodeToString(sum[:])
+	nowTS := strconv.FormatInt(time.Now().Unix(), 10)
+	encN, encS, encB := url.QueryEscape("hello.png"), url.QueryEscape("Alice"), url.QueryEscape("check this photo")
+	sig := signPeerBody(recA.SharedSecret, nowTS, peerMediaSigPayload("media-uuid-001", shaHex, encN, encS, encB))
+	reqDup := httptest.NewRequest(http.MethodPost, "/api/public/chat/peer/"+recA.RemoteToken+"/media", bytes.NewReader(pngBytes))
+	reqDup.Header.Set("X-Sudut-Time", nowTS)
+	reqDup.Header.Set("X-Sudut-Sig", sig)
+	reqDup.Header.Set("X-Sudut-UUID", "media-uuid-001")
+	reqDup.Header.Set("X-Sudut-SHA256", shaHex)
+	reqDup.Header.Set("X-Sudut-Filename", encN)
+	reqDup.Header.Set("X-Sudut-Sender", encS)
+	reqDup.Header.Set("X-Sudut-Body", encB)
+	rrDup := httptest.NewRecorder()
+	hB.ServeHTTP(rrDup, reqDup)
+	if rrDup.Code != http.StatusOK || !strings.Contains(rrDup.Body.String(), `"duplicate":true`) {
+		t.Fatalf("expected duplicate 200, got %d %s", rrDup.Code, rrDup.Body.String())
+	}
+
+	// Bad checksum rejected with 401
+	sigBad := signPeerBody(recA.SharedSecret, nowTS, peerMediaSigPayload("media-uuid-002", shaHex, encN, encS, encB))
+	reqBad := httptest.NewRequest(http.MethodPost, "/api/public/chat/peer/"+recA.RemoteToken+"/media", bytes.NewReader([]byte("tampered!")))
+	reqBad.Header.Set("X-Sudut-Time", nowTS)
+	reqBad.Header.Set("X-Sudut-Sig", sigBad)
+	reqBad.Header.Set("X-Sudut-UUID", "media-uuid-002")
+	reqBad.Header.Set("X-Sudut-SHA256", shaHex)
+	reqBad.Header.Set("X-Sudut-Filename", encN)
+	reqBad.Header.Set("X-Sudut-Sender", encS)
+	reqBad.Header.Set("X-Sudut-Body", encB)
+	rrBad := httptest.NewRecorder()
+	hB.ServeHTTP(rrBad, reqBad)
+	if rrBad.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 checksum mismatch, got %d %s", rrBad.Code, rrBad.Body.String())
+	}
+
+	// Quota exceeded on receiver returns 413
+	srvB.store.storageLimitBytes = int64(len(pngBytes))
+	sigQ := signPeerBody(recA.SharedSecret, nowTS, peerMediaSigPayload("media-uuid-003", shaHex, encN, encS, encB))
+	reqQ := httptest.NewRequest(http.MethodPost, "/api/public/chat/peer/"+recA.RemoteToken+"/media", bytes.NewReader(pngBytes))
+	reqQ.Header.Set("X-Sudut-Time", nowTS)
+	reqQ.Header.Set("X-Sudut-Sig", sigQ)
+	reqQ.Header.Set("X-Sudut-UUID", "media-uuid-003")
+	reqQ.Header.Set("X-Sudut-SHA256", shaHex)
+	reqQ.Header.Set("X-Sudut-Filename", encN)
+	reqQ.Header.Set("X-Sudut-Sender", encS)
+	reqQ.Header.Set("X-Sudut-Body", encB)
+	rrQ := httptest.NewRecorder()
+	hB.ServeHTTP(rrQ, reqQ)
+	if rrQ.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413 quota exceeded, got %d %s", rrQ.Code, rrQ.Body.String())
 	}
 }

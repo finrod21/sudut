@@ -13,14 +13,18 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 )
 
 const (
-	peerPairPrefix   = "sudut-pair://"
-	peerMaxClockSkew = 5 * time.Minute
+	peerPairPrefix    = "sudut-pair://"
+	peerMaxClockSkew  = 5 * time.Minute
+	maxPeerMediaBytes = 20 << 20 // 20 MB direct peer-to-peer media cap
 )
 
 type PeerNode struct {
@@ -298,6 +302,223 @@ func (srv *Server) relayPeerCallSignal(roomID int64, actor string, sigBytes []by
 	_, _, _ = srv.postSignedPeer(rec.RemoteURL, "/api/public/chat/peer/"+rec.RemoteToken+"/inbox", rec.SharedSecret, payload)
 }
 
+func peerMediaSigPayload(evUUID, sha256Hex, encFilename, encSender, encBody string) []byte {
+	return []byte(evUUID + "\n" + sha256Hex + "\n" + encFilename + "\n" + encSender + "\n" + encBody)
+}
+
+func (srv *Server) enqueuePeerTextFallback(peerID int64, evUUID, sender, bodyText, sentAt string) {
+	ev := peerInboxEvent{
+		EventUUID: evUUID,
+		Kind:      "message",
+		Sender:    sender,
+		Body:      bodyText,
+		SentAt:    sentAt,
+	}
+	payload, _ := json.Marshal(ev)
+	_, err := srv.store.db.Exec(
+		`INSERT INTO peer_outbox (peer_id, event_uuid, kind, payload_json, attempts, next_retry_at, sent_at, last_error, created_at) VALUES (?, ?, 'message', ?, 0, '', '', '', ?)`,
+		peerID, evUUID, string(payload), nowISO(),
+	)
+	if err == nil {
+		go srv.store.retryPeerOutbox(srv)
+	}
+}
+
+func (srv *Server) sendPeerMediaMessage(rec peerNodeRecord, evUUID, sender string, msg ChatMessage) {
+	file := msg.File
+	fallback := func(reason string) {
+		txt := msg.Body
+		note := "📎 " + file.OrigName + " (" + reason + ")"
+		if txt == "" {
+			txt = note
+		} else {
+			txt = txt + "\n" + note
+		}
+		srv.enqueuePeerTextFallback(rec.ID, evUUID, sender, txt, msg.CreatedAt)
+	}
+	if file.SizeBytes <= 0 || file.SizeBytes > maxPeerMediaBytes {
+		fallback("media exceeds 20 MB peer transfer limit")
+		return
+	}
+	srcPath := filepath.Join(srv.store.uploadsDir, filepath.Base(file.StoredName))
+	f, err := os.Open(srcPath)
+	if err != nil {
+		fallback("media unavailable on sender's Sudut")
+		return
+	}
+	defer f.Close()
+
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		fallback("could not read media")
+		return
+	}
+	shaHex := hex.EncodeToString(h.Sum(nil))
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		fallback("could not rewind media")
+		return
+	}
+
+	encName := url.QueryEscape(file.OrigName)
+	encSender := url.QueryEscape(sender)
+	encBody := url.QueryEscape(msg.Body)
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	sig := signPeerBody(rec.SharedSecret, ts, peerMediaSigPayload(evUUID, shaHex, encName, encSender, encBody))
+
+	req, err := http.NewRequest(http.MethodPost, rec.RemoteURL+"/api/public/chat/peer/"+rec.RemoteToken+"/media", f)
+	if err != nil {
+		fallback("media stays local on sender's Sudut")
+		return
+	}
+	req.ContentLength = file.SizeBytes
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("X-Sudut-Time", ts)
+	req.Header.Set("X-Sudut-Sig", sig)
+	req.Header.Set("X-Sudut-UUID", evUUID)
+	req.Header.Set("X-Sudut-SHA256", shaHex)
+	req.Header.Set("X-Sudut-Filename", encName)
+	req.Header.Set("X-Sudut-Sender", encSender)
+	req.Header.Set("X-Sudut-Body", encBody)
+
+	client := &http.Client{Timeout: 45 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		fallback("media transfer failed — stays local on sender's Sudut")
+		return
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusCreated {
+		_, _ = srv.store.db.Exec(`UPDATE peer_nodes SET last_seen_at = ? WHERE id = ?`, nowISO(), rec.ID)
+		return
+	}
+	if resp.StatusCode == http.StatusRequestEntityTooLarge {
+		fallback("receiver storage quota full or >20 MB")
+		return
+	}
+	fallback("media stays local on sender's Sudut")
+}
+
+func (srv *Server) handlePeerMedia(w http.ResponseWriter, r *http.Request, rec peerNodeRecord) {
+	if rec.Status != "active" || rec.RoomID == nil {
+		writeErr(w, http.StatusConflict, "peer not active")
+		return
+	}
+	evUUID := strings.TrimSpace(r.Header.Get("X-Sudut-UUID"))
+	shaHeader := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Sudut-SHA256")))
+	encName := r.Header.Get("X-Sudut-Filename")
+	encSender := r.Header.Get("X-Sudut-Sender")
+	encBody := r.Header.Get("X-Sudut-Body")
+	if evUUID == "" || len(evUUID) > 64 || len(shaHeader) != 64 {
+		writeErr(w, http.StatusBadRequest, "missing media headers")
+		return
+	}
+	if !verifyPeerSignature(rec.SharedSecret, r.Header.Get("X-Sudut-Time"), r.Header.Get("X-Sudut-Sig"), peerMediaSigPayload(evUUID, shaHeader, encName, encSender, encBody)) {
+		writeErr(w, http.StatusUnauthorized, "invalid peer signature or clock skew")
+		return
+	}
+	// Idempotency check before touching disk
+	var existingID int64
+	if err := srv.store.db.QueryRow(`SELECT id FROM chat_messages WHERE peer_uuid = ?`, evUUID).Scan(&existingID); err == nil && existingID > 0 {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "duplicate": true, "id": existingID})
+		return
+	}
+	origName, _ := url.QueryUnescape(encName)
+	origName = filepath.Base(strings.TrimSpace(origName))
+	if origName == "." || origName == "/" || origName == "" {
+		origName = "media.bin"
+	}
+	rawSender, _ := url.QueryUnescape(encSender)
+	sender := cleanGuestName(rawSender)
+	if sender == "" {
+		sender = rec.Name
+	}
+	caption, _ := url.QueryUnescape(encBody)
+	caption = strings.TrimSpace(caption)
+
+	ext := strings.ToLower(filepath.Ext(origName))
+	if len(ext) > 10 {
+		ext = ""
+	}
+	randBuf := make([]byte, 16)
+	if _, err := rand.Read(randBuf); err != nil {
+		writeErr(w, http.StatusInternalServerError, "rng failed")
+		return
+	}
+	stored := hex.EncodeToString(randBuf) + ext
+	dstPath := filepath.Join(srv.store.uploadsDir, stored)
+	dst, err := os.OpenFile(dstPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not save file")
+		return
+	}
+	hasher := sha256.New()
+	n, copyErr := io.Copy(dst, io.TeeReader(io.LimitReader(r.Body, maxPeerMediaBytes+1), hasher))
+	_ = dst.Close()
+	if copyErr != nil {
+		_ = os.Remove(dstPath)
+		writeErr(w, http.StatusBadRequest, "upload interrupted")
+		return
+	}
+	if n > maxPeerMediaBytes {
+		_ = os.Remove(dstPath)
+		writeErr(w, http.StatusRequestEntityTooLarge, "media exceeds 20 MB peer limit")
+		return
+	}
+	if !hmac.Equal([]byte(hex.EncodeToString(hasher.Sum(nil))), []byte(shaHeader)) {
+		_ = os.Remove(dstPath)
+		writeErr(w, http.StatusUnauthorized, "media checksum mismatch")
+		return
+	}
+	mimeType := "application/octet-stream"
+	if rf, err := os.Open(dstPath); err == nil {
+		sniff := make([]byte, 512)
+		sn, _ := rf.Read(sniff)
+		_ = rf.Close()
+		if sn > 0 {
+			mimeType = http.DetectContentType(sniff[:sn])
+		}
+	}
+	fileRec, err := srv.store.addFileRecord(FileItem{
+		OrigName:   origName,
+		StoredName: stored,
+		MimeType:   mimeType,
+		SizeBytes:  n,
+		EntityType: "chat",
+		EntityID:   *rec.RoomID,
+	})
+	if err != nil {
+		_ = os.Remove(dstPath)
+		if strings.Contains(strings.ToLower(err.Error()), "quota") {
+			writeErr(w, http.StatusRequestEntityTooLarge, err.Error())
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ts := nowISO()
+	res, err := srv.store.db.Exec(
+		`INSERT INTO chat_messages (room_id, sender, body, file_id, reply_to_id, pinned, expires_at, burn_after_read, peer_uuid, created_at) VALUES (?, ?, ?, ?, NULL, 0, '', 0, ?, ?)`,
+		*rec.RoomID, sender, caption, fileRec.ID, evUUID, ts,
+	)
+	if err != nil {
+		_ = srv.store.deleteFile(fileRec.ID)
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "duplicate": true})
+		return
+	}
+	mid, _ := res.LastInsertId()
+	_, _ = srv.store.db.Exec(`UPDATE peer_nodes SET last_seen_at = ? WHERE id = ?`, ts, rec.ID)
+	if msg, err := srv.store.getChatMessage(mid); err == nil {
+		liveChat.publish(ChatEvent{Type: "message_created", RoomID: msg.RoomID, ID: msg.ID, Message: &msg})
+		preview := caption
+		if preview == "" {
+			preview = "📎 " + origName
+		}
+		srv.sendPushAsync("🌐 "+sender+" (Peer)", preview, "/?tab=chat&room="+strconv.FormatInt(msg.RoomID, 10))
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "id": mid, "file_id": fileRec.ID})
+}
+
 func (srv *Server) enqueuePeerMessage(msg ChatMessage) {
 	var peerID int64
 	if err := srv.store.db.QueryRow(`SELECT id FROM peer_nodes WHERE room_id = ? AND status = 'active' LIMIT 1`, msg.RoomID).Scan(&peerID); err != nil {
@@ -307,29 +528,21 @@ func (srv *Server) enqueuePeerMessage(msg ChatMessage) {
 	if err != nil {
 		return
 	}
-	bodyText := msg.Body
-	if bodyText == "" && msg.File != nil {
-		bodyText = "📎 " + msg.File.OrigName + " (media stays local on sender's Sudut)"
-	}
 	sender := strings.TrimSpace(msg.Sender)
 	if sender == "" || strings.EqualFold(sender, "Me") {
 		sender = srv.store.peerSelfProfile().Name
 	}
-	ev := peerInboxEvent{
-		EventUUID: evUUID,
-		Kind:      "message",
-		Sender:    sender,
-		Body:      bodyText,
-		SentAt:    msg.CreatedAt,
+	if msg.File != nil {
+		if rec, err := srv.store.lookupPeerByID(peerID); err == nil && rec.Status == "active" && rec.RemoteURL != "" && rec.RemoteToken != "" {
+			go srv.sendPeerMediaMessage(rec, evUUID, sender, msg)
+			return
+		}
 	}
-	payload, _ := json.Marshal(ev)
-	_, err = srv.store.db.Exec(
-		`INSERT INTO peer_outbox (peer_id, event_uuid, kind, payload_json, attempts, next_retry_at, sent_at, last_error, created_at) VALUES (?, ?, 'message', ?, 0, '', '', '', ?)`,
-		peerID, evUUID, string(payload), nowISO(),
-	)
-	if err == nil {
-		go srv.store.retryPeerOutbox(srv)
+	bodyText := msg.Body
+	if bodyText == "" && msg.File != nil {
+		bodyText = "📎 " + msg.File.OrigName + " (media stays local on sender's Sudut)"
 	}
+	srv.enqueuePeerTextFallback(peerID, evUUID, sender, bodyText, msg.CreatedAt)
 }
 
 func (srv *Server) enqueuePeerCardSync(peerID int64) error {
@@ -643,6 +856,10 @@ func (srv *Server) handlePublicPeerAPI(w http.ResponseWriter, r *http.Request) {
 	rec, err := srv.store.lookupPeerByLocalToken(rawToken)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "peer not found or revoked")
+		return
+	}
+	if action == "media" {
+		srv.handlePeerMedia(w, r, rec)
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
