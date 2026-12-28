@@ -5031,6 +5031,12 @@
     if (qp.get("room")) state.chatRoomId = Number(qp.get("room")) || 0;
 
     const me = await api("/api/auth/me").catch(() => ({ authenticated: false }));
+    if (me.version) {
+      const lv = $("#login-version");
+      if (lv) lv.textContent = `v${me.version}`;
+      const sv = $("#sidebar-ver");
+      if (sv) sv.textContent = `v${me.version}`;
+    }
     if (me.authenticated) showApp();
     else showLogin();
   }
