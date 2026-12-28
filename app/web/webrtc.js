@@ -12,7 +12,7 @@ window.PortalCall = (() => {
       .pcall-btn { border:1px solid #30363d; background:#21262d; color:#e6edf3; border-radius:999px; padding:7px 12px; cursor:pointer; font-size:13px; font-weight:600; }
       .pcall-btn.ok { background:#3fb950; border-color:#3fb950; color:#0d1117; }
       .pcall-btn.bad { background:#f85149; border-color:#f85149; color:#fff; }
-      .pcall-overlay { position:fixed; right:14px; bottom:calc(14px + env(safe-area-inset-bottom,0px)); z-index:115; width:min(92vw,320px); background:#0d1117; border:1px solid #30363d; border-radius:16px; overflow:hidden; box-shadow:0 14px 36px rgba(0,0,0,.65); display:flex; flex-direction:column; color:#e6edf3; font-family:inherit; }
+      .pcall-overlay { position:fixed; right:14px; bottom:calc(68px + env(safe-area-inset-bottom,0px)); z-index:115; width:min(92vw,320px); background:#0d1117; border:1px solid #30363d; border-radius:16px; overflow:hidden; box-shadow:0 14px 36px rgba(0,0,0,.65); display:flex; flex-direction:column; color:#e6edf3; font-family:inherit; }
       .pcall-overlay.video { width:min(94vw,420px); }
       .pcall-stage { position:relative; background:#000; min-height:110px; display:flex; align-items:center; justify-content:center; }
       .pcall-overlay.video .pcall-stage { min-height:240px; }
@@ -39,6 +39,7 @@ window.PortalCall = (() => {
     let muted = false;
     let camOff = false;
     let timer = null;
+    let ringTimeout = null;
     let startAt = 0;
     let ringEl = null;
     let uiEl = null;
@@ -78,6 +79,8 @@ window.PortalCall = (() => {
       stopBeep();
       if (sendHangup && callId) send({ kind: "hangup" });
       clearInterval(timer); timer = null;
+      clearTimeout(ringTimeout); ringTimeout = null;
+      startAt = 0;
       if (ringEl) { ringEl.remove(); ringEl = null; }
       if (uiEl) { uiEl.remove(); uiEl = null; }
       if (pc) { try { pc.close(); } catch {} pc = null; }
@@ -122,6 +125,7 @@ window.PortalCall = (() => {
 
     function markConnected() {
       stopBeep();
+      clearTimeout(ringTimeout); ringTimeout = null;
       if (timer) return;
       startAt = Date.now();
       const tick = () => {
@@ -183,6 +187,13 @@ window.PortalCall = (() => {
       peerName = "Calling…";
       renderActive("Ringing…");
       await send({ kind: "ring", video: isVideo });
+      clearTimeout(ringTimeout);
+      ringTimeout = setTimeout(() => {
+        if (callId && !startAt) {
+          toast("No answer");
+          cleanup(true);
+        }
+      }, 35000);
     }
 
     async function handleSignal(ev) {

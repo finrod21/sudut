@@ -150,6 +150,9 @@ func (srv *Server) publishCallSignal(roomID int64, roomName, actor string, isGue
 		Actor:  actor,
 		Signal: sigBytes,
 	})
+	if !isGuest {
+		go srv.relayPeerCallSignal(roomID, actor, sigBytes)
+	}
 	if isGuest && body.Kind == "ring" {
 		mode := "voice"
 		if body.Video {

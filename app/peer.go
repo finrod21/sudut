@@ -67,10 +67,11 @@ type peerProfilePayload struct {
 
 type peerInboxEvent struct {
 	EventUUID string              `json:"event_uuid"`
-	Kind      string              `json:"kind"` // message, card_sync
+	Kind      string              `json:"kind"` // message, card_sync, call_signal
 	Sender    string              `json:"sender,omitempty"`
 	Body      string              `json:"body,omitempty"`
 	Card      *peerProfilePayload `json:"card,omitempty"`
+	Signal    json.RawMessage     `json:"signal,omitempty"`
 	SentAt    string              `json:"sent_at,omitempty"`
 }
 
@@ -271,6 +272,30 @@ func (srv *Server) postSignedPeer(remoteURL, path, secret string, body []byte) (
 	defer resp.Body.Close()
 	respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	return resp.StatusCode, respBytes, nil
+}
+
+func (srv *Server) relayPeerCallSignal(roomID int64, actor string, sigBytes []byte) {
+	var peerID int64
+	if err := srv.store.db.QueryRow(`SELECT id FROM peer_nodes WHERE room_id = ? AND status = 'active' LIMIT 1`, roomID).Scan(&peerID); err != nil {
+		return
+	}
+	rec, err := srv.store.lookupPeerByID(peerID)
+	if err != nil || rec.Status != "active" || rec.RemoteURL == "" || rec.RemoteToken == "" {
+		return
+	}
+	sender := strings.TrimSpace(actor)
+	if sender == "" || strings.EqualFold(sender, "Me") {
+		sender = srv.store.peerSelfProfile().Name
+	}
+	evUUID, _ := randomHex(12)
+	payload, _ := json.Marshal(peerInboxEvent{
+		EventUUID: evUUID,
+		Kind:      "call_signal",
+		Sender:    sender,
+		Signal:    sigBytes,
+		SentAt:    nowISO(),
+	})
+	_, _, _ = srv.postSignedPeer(rec.RemoteURL, "/api/public/chat/peer/"+rec.RemoteToken+"/inbox", rec.SharedSecret, payload)
 }
 
 func (srv *Server) enqueuePeerMessage(msg ChatMessage) {
@@ -691,6 +716,34 @@ func (srv *Server) handlePublicPeerAPI(w http.ResponseWriter, r *http.Request) {
 		case "card_sync":
 			if ev.Card != nil {
 				srv.store.applyPeerCard(rec, *ev.Card)
+			}
+			writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		case "call_signal":
+			if len(ev.Signal) == 0 {
+				writeErr(w, http.StatusBadRequest, "missing signal")
+				return
+			}
+			var sp callSignalPayload
+			if err := json.Unmarshal(ev.Signal, &sp); err != nil || !validCallKind(sp.Kind) {
+				writeErr(w, http.StatusBadRequest, "invalid call signal")
+				return
+			}
+			sender := cleanGuestName(ev.Sender)
+			if sender == "" {
+				sender = rec.Name
+			}
+			liveChat.publish(ChatEvent{
+				Type:   "call_signal",
+				RoomID: *rec.RoomID,
+				Actor:  sender,
+				Signal: ev.Signal,
+			})
+			if sp.Kind == "ring" {
+				mode := "voice"
+				if sp.Video {
+					mode = "video"
+				}
+				srv.sendPushAsync("📞 "+sender+" is calling…", "Incoming "+mode+" call (Peer)", "/?tab=chat&room="+strconv.FormatInt(*rec.RoomID, 10))
 			}
 			writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		case "message":

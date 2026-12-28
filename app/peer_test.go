@@ -129,4 +129,28 @@ func TestTwoNodeSudutPeeringAndIdempotency(t *testing.T) {
 	if likesB != "matcha & go" {
 		t.Fatalf("expected synced likes on Node B People row, got %q", likesB)
 	}
+
+	// 6. Cross-node WebRTC call_signal relays Node A -> Node B liveChat
+	chB := liveChat.subscribe()
+	defer liveChat.unsubscribe(chB)
+	sigReq := httptest.NewRequest(http.MethodPost, "/api/chat/rooms/"+strconv.FormatInt(*peersA[0].RoomID, 10)+"/signal",
+		strings.NewReader(`{"call_id":"peer-call-1","kind":"ring","video":true}`))
+	rr = httptest.NewRecorder()
+	nodeA.publishCallSignal(*peersA[0].RoomID, "Peer: Budi", "Alice", false, sigReq, rr)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200 peer call signal, got %d %s", rr.Code, rr.Body.String())
+	}
+	gotPeerRing := false
+	deadline := time.After(2 * time.Second)
+	for !gotPeerRing {
+		select {
+		case raw := <-chB:
+			var ev ChatEvent
+			if json.Unmarshal(raw, &ev) == nil && ev.Type == "call_signal" && ev.RoomID == *peersB[0].RoomID && ev.Actor == "Alice" {
+				gotPeerRing = true
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for cross-node call_signal on Node B")
+		}
+	}
 }
