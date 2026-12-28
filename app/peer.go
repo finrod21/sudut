@@ -74,6 +74,7 @@ type peerInboxEvent struct {
 	Kind      string              `json:"kind"` // message, card_sync, call_signal, read
 	Sender    string              `json:"sender,omitempty"`
 	Body      string              `json:"body,omitempty"`
+	IsBot     bool                `json:"is_bot,omitempty"`
 	Card      *peerProfilePayload `json:"card,omitempty"`
 	Signal    json.RawMessage     `json:"signal,omitempty"`
 	ReadUUID  string              `json:"read_uuid,omitempty"`
@@ -331,12 +332,14 @@ func peerMediaSigPayload(evUUID, sha256Hex, encFilename, encSender, encBody stri
 	return []byte(evUUID + "\n" + sha256Hex + "\n" + encFilename + "\n" + encSender + "\n" + encBody)
 }
 
-func (srv *Server) enqueuePeerTextFallback(peerID int64, evUUID, sender, bodyText, sentAt string) {
+func (srv *Server) enqueuePeerTextFallback(peerID int64, evUUID, sender, bodyText, sentAt string, isBot ...bool) {
+	bot := len(isBot) > 0 && isBot[0]
 	ev := peerInboxEvent{
 		EventUUID: evUUID,
 		Kind:      "message",
 		Sender:    sender,
 		Body:      bodyText,
+		IsBot:     bot,
 		SentAt:    sentAt,
 	}
 	payload, _ := json.Marshal(ev)
@@ -570,7 +573,7 @@ func (srv *Server) enqueuePeerMessage(msg ChatMessage) {
 	if bodyText == "" && msg.File != nil {
 		bodyText = "📎 " + msg.File.OrigName + " (media stays local on sender's Sudut)"
 	}
-	srv.enqueuePeerTextFallback(peerID, evUUID, sender, bodyText, msg.CreatedAt)
+	srv.enqueuePeerTextFallback(peerID, evUUID, sender, bodyText, msg.CreatedAt, msg.IsBot)
 }
 
 func (srv *Server) enqueuePeerCardSync(peerID int64) error {
@@ -1047,8 +1050,8 @@ func (srv *Server) handlePublicPeerAPI(w http.ResponseWriter, r *http.Request) {
 			}
 			ts := nowISO()
 			res, err := srv.store.db.Exec(
-				`INSERT INTO chat_messages (room_id, sender, body, file_id, reply_to_id, pinned, expires_at, burn_after_read, peer_uuid, created_at) VALUES (?, ?, ?, NULL, NULL, 0, '', 0, ?, ?)`,
-				*rec.RoomID, sender, text, ev.EventUUID, ts,
+				`INSERT INTO chat_messages (room_id, sender, body, file_id, reply_to_id, pinned, expires_at, burn_after_read, is_bot, actor_token, peer_uuid, created_at) VALUES (?, ?, ?, NULL, NULL, 0, '', 0, ?, ?, ?, ?)`,
+				*rec.RoomID, sender, text, boolInt(ev.IsBot), "", ev.EventUUID, ts,
 			)
 			if err != nil {
 				writeJSON(w, http.StatusOK, map[string]any{"ok": true, "duplicate": true})

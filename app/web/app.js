@@ -3329,7 +3329,7 @@
       ? (m.id <= maxOther ? `<span class="seen-mark" title="Seen">✓✓</span>` : `<span class="sent-mark" title="Sent">✓</span>`)
       : "";
     if (m.burn_after_read && !mine && !(state.revealedBurn && state.revealedBurn.has(m.id))) {
-      return `<div class="chat-row" data-msg-id="${m.id}"><div class="chat-bubble"><div class="chat-meta"><strong>${esc(m.sender || "Guest")}</strong><span>${esc(ts)}</span></div><button type="button" class="burn-mask" data-reveal-burn="${m.id}">🔥 Burn message — tap to reveal (auto-deletes in 15s)</button></div></div>`;
+      return `<div class="chat-row" data-msg-id="${m.id}"><div class="chat-bubble"><div class="chat-meta"><strong>${esc(m.sender || "Guest")}</strong>${m.is_bot ? `<span class="bot-badge" title="${esc(m.actor_token || "Automated")}">BOT</span>` : ""}<span>${esc(ts)}</span></div><button type="button" class="burn-mask" data-reveal-burn="${m.id}">🔥 Burn message — tap to reveal (auto-deletes in 15s)</button></div></div>`;
     }
     const rq = m.reply_preview ? `<div class="chat-reply-quote"><strong>${esc(m.reply_preview.sender)}:</strong> ${esc(m.reply_preview.body || (m.reply_preview.has_file ? "[media]" : ""))}</div>` : "";
     const rx = (m.reactions || []).length ? `<div class="chat-reacts">${m.reactions.map((r) => `<button type="button" class="chat-react-pill${(r.actors || []).some((a) => a.toLowerCase() === (state.chatSender || "").toLowerCase()) ? " me" : ""}" data-react-msg="${m.id}" data-emoji="${esc(r.emoji)}">${esc(r.emoji)} ${r.count}</button>`).join("")}</div>` : "";
@@ -3338,6 +3338,7 @@
         <div class="chat-bubble">
           <div class="chat-meta">
             <strong>${esc(m.sender || "Me")}</strong>
+            ${m.is_bot ? `<span class="bot-badge" title="${esc(m.actor_token ? `Sent via token: ${m.actor_token}` : "Automated bot / AI message")}">BOT</span>` : ""}
             <span>${esc(ts)}</span>
             ${m.burn_after_read ? `<span title="Burn after reading">🔥</span>` : ""}
             ${m.pinned ? `<span title="Pinned">📌</span>` : ""}
@@ -4597,13 +4598,14 @@
   // SETTINGS, HEALTH, API TOKENS, BACKUPS, VCARD IMPORT
   async function renderSettings(newTokenInfo = null) {
     const el = $("#content");
-    const [settings, health, habits, tokens, rc, exitVpn] = await Promise.all([
+    const [settings, health, habits, tokens, rc, exitVpn, audit] = await Promise.all([
       api("/api/settings"),
       api("/api/health"),
       api("/api/habits?all=1"),
       api("/api/tokens").catch(() => []),
       api("/api/backups/rclone/status").catch(() => ({ installed: false, remotes: [] })),
       api("/api/exit-vpn").catch(() => ({ installed: false })),
+      api("/api/tokens/audit?limit=50").catch(() => []),
     ]);
     state.currency = settings.currency || "IDR";
     const sys = health.system || {};
@@ -4676,26 +4678,70 @@
         </div>
         <div class="card form-stack">
           <h3>Apps &amp; Bot Tokens</h3>
-          <p class="small muted" style="margin:0">Create tokens for scripts, monitoring bots, or AI agents to post updates, send urgent wake-up alerts, or save notes securely.</p>
+          <p class="small muted" style="margin:0">Create scoped tokens for scripts, monitoring bots, or AI agents — restrict permissions and chat rooms, and review every action below.</p>
           ${newTokenInfo ? `
             <div class="token-once">
               <div class="row-between"><strong class="small">Save this token now (shown once):</strong><button class="btn xs primary" id="copy-new-tok">Copy Token</button></div>
               <code class="small mono" style="word-break:break-all">${esc(newTokenInfo.token)}</code>
+              <div class="tok-meta-pills">
+                ${newTokenInfo.is_bot ? `<span class="tok-pill bot">BOT</span>` : ""}
+                <span class="tok-pill">${esc(newTokenInfo.scopes || "full")}</span>
+                ${newTokenInfo.allowed_room_ids ? `<span class="tok-pill room">rooms: ${esc(newTokenInfo.allowed_room_ids)}</span>` : ""}
+              </div>
               <code class="small mono muted" style="word-break:break-all">curl -H "Authorization: Bearer ${esc(newTokenInfo.token)}" ${esc(location.origin)}/api/health</code>
             </div>` : ""}
-          <form id="tok-form" class="quick-row">
-            <input name="name" placeholder="Token label (e.g. monitor-bot, daily-agent)" required />
-            <button type="submit" class="btn primary sm">Create Token</button>
+          <form id="tok-form" class="form-stack" style="gap:8px">
+            <div class="quick-row">
+              <input name="name" placeholder="Token label (e.g. monitor-bot, daily-agent)" required />
+              <button type="submit" class="btn primary sm">Create Token</button>
+            </div>
+            <div class="tok-preset-row">
+              <span class="small muted" style="align-self:center">Presets:</span>
+              <button type="button" class="btn xs" data-tok-preset="full">Full access</button>
+              <button type="button" class="btn xs" data-tok-preset="alert">Alert bot</button>
+              <button type="button" class="btn xs" data-tok-preset="ai">AI assistant</button>
+              <button type="button" class="btn xs" data-tok-preset="ro">Read-only</button>
+            </div>
+            <div class="tok-scope-grid">
+              ${["full", "chat:read", "chat:write", "alert:send", "notes:read", "notes:write", "tasks:read", "tasks:write", "money:read", "money:write", "people:read", "people:write", "clips:read", "clips:write", "secrets:read"].map((sc) => `
+                <label class="check-label small"><input type="checkbox" name="scope" value="${sc}"${sc === "full" ? " checked" : ""} /> <code>${sc}</code></label>`).join("")}
+            </div>
+            <div class="form-row">
+              <label>Allowed room IDs <span class="muted">(optional, e.g. 2,5)</span> <input name="allowed_room_ids" placeholder="All rooms" /></label>
+              <label class="check-label small" style="align-self:flex-end;padding-bottom:8px"><input type="checkbox" name="is_bot" checked /> Mark messages as <strong>BOT</strong></label>
+            </div>
           </form>
           <div class="grid" style="gap:6px">
             ${tokens.length
-              ? tokens.map((t) => `
-                  <div class="row-between" style="padding:6px 8px;background:var(--surface-2);border-radius:8px">
-                    <span class="small"><strong>${esc(t.name)}</strong> <code class="mono muted">${esc(t.prefix)}…</code> ${t.last_used ? `· used ${esc(t.last_used.slice(0, 16).replace("T", " "))}` : "· never used"}</span>
+              ? tokens.map((t) => {
+                  const scList = (t.scopes || "full").split(",").map((x) => x.trim()).filter(Boolean);
+                  return `
+                  <div class="row-between" style="padding:7px 9px;background:var(--surface-2);border-radius:8px;align-items:flex-start">
+                    <div class="small" style="min-width:0">
+                      <div><strong>${esc(t.name)}</strong> <code class="mono muted">${esc(t.prefix)}…</code> ${t.last_used ? `· used ${esc(t.last_used.slice(0, 16).replace("T", " "))}` : "· never used"}</div>
+                      <div class="tok-meta-pills">
+                        ${t.is_bot ? `<span class="tok-pill bot">BOT</span>` : ""}
+                        ${scList.map((sc) => `<span class="tok-pill">${esc(sc)}</span>`).join("")}
+                        ${t.allowed_room_ids ? `<span class="tok-pill room">rooms: ${esc(t.allowed_room_ids)}</span>` : ""}
+                      </div>
+                    </div>
                     <button class="btn xs danger" data-del-tok="${t.id}">Revoke</button>
-                  </div>`).join("")
+                  </div>`;
+                }).join("")
               : `<div class="small muted">No tokens created yet.</div>`}
           </div>
+          <details style="margin-top:4px">
+            <summary class="small" style="cursor:pointer;font-weight:600">Recent AI &amp; Bot Activity (${audit.length})</summary>
+            <div class="audit-list">
+              ${audit.length
+                ? audit.map((a) => `
+                  <div class="audit-row">
+                    <span><strong>${esc(a.token_name || "token")}</strong> · <code>${esc(a.action)}</code>${a.target_type ? ` <span class="muted">${esc(a.target_type)}${a.target_id ? `#${a.target_id}` : ""}</span>` : ""}</span>
+                    <span class="muted mono">${esc((a.created_at || "").slice(0, 16).replace("T", " "))}</span>
+                  </div>`).join("")
+                : `<div class="small muted" style="padding:6px 0">No bot or AI actions recorded yet.</div>`}
+            </div>
+          </details>
         </div>`;
     } else if (st === "integrations") {
       body = `
@@ -4894,15 +4940,42 @@
       renderSettings();
     };
     if ($("#copy-new-tok")) $("#copy-new-tok").onclick = () => copyText(newTokenInfo.token);
-    if ($("#tok-form")) $("#tok-form").onsubmit = async (e) => {
-      e.preventDefault();
-      const fd = new FormData(e.target);
-      try {
-        const created = await api("/api/tokens", { method: "POST", body: { name: fd.get("name") } });
-        toast("Token created — copy it now!");
-        renderSettings(created);
-      } catch (err) { toast(err.message); }
-    };
+    const tokForm = $("#tok-form");
+    if (tokForm) {
+      const scopeBoxes = $$('input[name="scope"]', tokForm);
+      const applyPreset = (list) => scopeBoxes.forEach((cb) => { cb.checked = list.includes(cb.value); });
+      const fullBox = scopeBoxes.find((cb) => cb.value === "full");
+      scopeBoxes.forEach((cb) => (cb.onchange = () => {
+        if (cb.value === "full" && cb.checked) scopeBoxes.forEach((x) => { if (x !== cb) x.checked = false; });
+        else if (cb.value !== "full" && cb.checked && fullBox) fullBox.checked = false;
+      }));
+      $$("[data-tok-preset]", tokForm).forEach((b) => (b.onclick = () => {
+        const p = b.dataset.tokPreset;
+        if (p === "full") applyPreset(["full"]);
+        else if (p === "alert") applyPreset(["chat:write", "alert:send"]);
+        else if (p === "ai") applyPreset(["chat:read", "chat:write", "alert:send", "notes:read", "notes:write", "tasks:read", "tasks:write", "people:read", "clips:read"]);
+        else if (p === "ro") applyPreset(["chat:read", "notes:read", "tasks:read", "money:read", "people:read", "clips:read"]);
+      }));
+      tokForm.onsubmit = async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const picked = scopeBoxes.filter((cb) => cb.checked).map((cb) => cb.value);
+        if (!picked.length) { toast("Pick at least one scope"); return; }
+        try {
+          const created = await api("/api/tokens", {
+            method: "POST",
+            body: {
+              name: fd.get("name"),
+              scopes: picked.join(","),
+              allowed_room_ids: String(fd.get("allowed_room_ids") || "").trim(),
+              is_bot: fd.get("is_bot") === "on",
+            },
+          });
+          toast("Token created — copy it now!");
+          renderSettings(created);
+        } catch (err) { toast(err.message); }
+      };
+    }
     $$("[data-del-tok]", el).forEach((b) => (b.onclick = async () => { if (confirm("Revoke this token?")) { await api(`/api/tokens/${b.dataset.delTok}`, { method: "DELETE" }); renderSettings(); } }));
     if ($("#pw-form")) $("#pw-form").onsubmit = async (e) => {
       e.preventDefault();

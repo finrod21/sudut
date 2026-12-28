@@ -136,11 +136,19 @@ func (srv *Server) handleChatRoomAlert(w http.ResponseWriter, r *http.Request, r
 		msgBody += " " + body
 	}
 
-	msg, err := srv.store.createChatMessageFull(roomID, sender, msgBody, nil, nil, false)
+	tok := authTokenFromCtx(r)
+	isBot := true
+	actorTok := ""
+	if tok != nil {
+		isBot = tok.IsBot
+		actorTok = tok.Name
+	}
+	msg, err := srv.store.createChatMessageAttributed(roomID, sender, msgBody, nil, nil, false, isBot, actorTok)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	srv.store.recordAgentAudit(tok, "chat_alert", "chat_room", roomID)
 	liveChat.publish(ChatEvent{Type: "message_created", RoomID: roomID, ID: msg.ID, Message: &msg})
 	srv.enqueuePeerMessage(msg)
 

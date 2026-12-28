@@ -17,6 +17,7 @@ type Clip struct {
 	Tags       string `json:"tags"`
 	Pinned     bool   `json:"pinned"`
 	IsSecret   bool   `json:"is_secret"`
+	CreatedBy  string `json:"created_by,omitempty"`
 	CopyCount  int    `json:"copy_count"`
 	LastCopied string `json:"last_copied"`
 	CreatedAt  string `json:"created_at"`
@@ -32,6 +33,7 @@ type Note struct {
 	Mood      string `json:"mood"`   // great, good, okay, meh, rough
 	Energy    int    `json:"energy"` // 0..5
 	Pinned    bool   `json:"pinned"`
+	CreatedBy string `json:"created_by,omitempty"`
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
 }
@@ -47,6 +49,7 @@ type Task struct {
 	PersonName string `json:"person_name,omitempty"`
 	Done       bool   `json:"done"`
 	DoneAt     string `json:"done_at"`
+	CreatedBy  string `json:"created_by,omitempty"`
 	CreatedAt  string `json:"created_at"`
 	UpdatedAt  string `json:"updated_at"`
 }
@@ -122,7 +125,7 @@ func (s *Store) listClips(query, kind string, limit int) ([]Clip, error) {
 	}
 	args = append(args, limit)
 	rows, err := s.db.Query(fmt.Sprintf(`
-		SELECT id, title, content, kind, tags, pinned, is_secret, copy_count, last_copied, created_at, updated_at
+		SELECT id, title, content, kind, tags, pinned, is_secret, created_by, copy_count, last_copied, created_at, updated_at
 		FROM clips %s
 		ORDER BY pinned DESC, updated_at DESC, id DESC
 		LIMIT ?`, where), args...)
@@ -135,7 +138,7 @@ func (s *Store) listClips(query, kind string, limit int) ([]Clip, error) {
 	for rows.Next() {
 		var c Clip
 		var pinned, secret int
-		if err := rows.Scan(&c.ID, &c.Title, &c.Content, &c.Kind, &c.Tags, &pinned, &secret, &c.CopyCount, &c.LastCopied, &c.CreatedAt, &c.UpdatedAt); err != nil {
+		if err := rows.Scan(&c.ID, &c.Title, &c.Content, &c.Kind, &c.Tags, &pinned, &secret, &c.CreatedBy, &c.CopyCount, &c.LastCopied, &c.CreatedAt, &c.UpdatedAt); err != nil {
 			return nil, err
 		}
 		c.Pinned = pinned != 0
@@ -154,8 +157,8 @@ func (s *Store) createClip(c Clip) (Clip, error) {
 		c.Kind = detectClipKind(c.Content, c.IsSecret)
 	}
 	res, err := s.db.Exec(
-		`INSERT INTO clips (title, content, kind, tags, pinned, is_secret, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		strings.TrimSpace(c.Title), c.Content, c.Kind, strings.TrimSpace(c.Tags), boolInt(c.Pinned), boolInt(c.IsSecret), now, now,
+		`INSERT INTO clips (title, content, kind, tags, pinned, is_secret, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		strings.TrimSpace(c.Title), c.Content, c.Kind, strings.TrimSpace(c.Tags), boolInt(c.Pinned), boolInt(c.IsSecret), strings.TrimSpace(c.CreatedBy), now, now,
 	)
 	if err != nil {
 		return c, err
@@ -230,7 +233,7 @@ func (s *Store) listNotes(query, date, mood string, limit int) ([]Note, error) {
 	}
 	args = append(args, limit)
 	rows, err := s.db.Query(fmt.Sprintf(`
-		SELECT id, note_date, title, body, tags, mood, energy, pinned, created_at, updated_at
+		SELECT id, note_date, title, body, tags, mood, energy, pinned, created_by, created_at, updated_at
 		FROM notes %s
 		ORDER BY pinned DESC, note_date DESC, updated_at DESC, id DESC
 		LIMIT ?`, where), args...)
@@ -243,7 +246,7 @@ func (s *Store) listNotes(query, date, mood string, limit int) ([]Note, error) {
 	for rows.Next() {
 		var n Note
 		var pinned int
-		if err := rows.Scan(&n.ID, &n.NoteDate, &n.Title, &n.Body, &n.Tags, &n.Mood, &n.Energy, &pinned, &n.CreatedAt, &n.UpdatedAt); err != nil {
+		if err := rows.Scan(&n.ID, &n.NoteDate, &n.Title, &n.Body, &n.Tags, &n.Mood, &n.Energy, &pinned, &n.CreatedBy, &n.CreatedAt, &n.UpdatedAt); err != nil {
 			return nil, err
 		}
 		n.Pinned = pinned != 0
@@ -261,8 +264,8 @@ func (s *Store) createNote(n Note) (Note, error) {
 		n.Energy = 0
 	}
 	res, err := s.db.Exec(
-		`INSERT INTO notes (note_date, title, body, tags, mood, energy, pinned, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		strings.TrimSpace(n.NoteDate), strings.TrimSpace(n.Title), n.Body, strings.TrimSpace(n.Tags), strings.TrimSpace(n.Mood), n.Energy, boolInt(n.Pinned), now, now,
+		`INSERT INTO notes (note_date, title, body, tags, mood, energy, pinned, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		strings.TrimSpace(n.NoteDate), strings.TrimSpace(n.Title), n.Body, strings.TrimSpace(n.Tags), strings.TrimSpace(n.Mood), n.Energy, boolInt(n.Pinned), strings.TrimSpace(n.CreatedBy), now, now,
 	)
 	if err != nil {
 		return n, err
@@ -379,7 +382,7 @@ func (s *Store) listTasks(filter, query string, personID int64) ([]Task, error) 
 		where = "WHERE " + strings.Join(clauses, " AND ")
 	}
 	rows, err := s.db.Query(fmt.Sprintf(`
-		SELECT t.id, t.title, t.notes, t.due_date, t.priority, t.recurrence, t.person_id, COALESCE(p.name, ''), t.done, t.done_at, t.created_at, t.updated_at
+		SELECT t.id, t.title, t.notes, t.due_date, t.priority, t.recurrence, t.person_id, COALESCE(p.name, ''), t.done, t.done_at, t.created_by, t.created_at, t.updated_at
 		FROM tasks t
 		LEFT JOIN people p ON p.id = t.person_id
 		%s
@@ -398,7 +401,7 @@ func (s *Store) listTasks(filter, query string, personID int64) ([]Task, error) 
 		var t Task
 		var done int
 		var pid sql.NullInt64
-		if err := rows.Scan(&t.ID, &t.Title, &t.Notes, &t.DueDate, &t.Priority, &t.Recurrence, &pid, &t.PersonName, &done, &t.DoneAt, &t.CreatedAt, &t.UpdatedAt); err != nil {
+		if err := rows.Scan(&t.ID, &t.Title, &t.Notes, &t.DueDate, &t.Priority, &t.Recurrence, &pid, &t.PersonName, &done, &t.DoneAt, &t.CreatedBy, &t.CreatedAt, &t.UpdatedAt); err != nil {
 			return nil, err
 		}
 		if pid.Valid {
@@ -424,10 +427,10 @@ func (s *Store) createTask(t Task) (Task, error) {
 		doneAt = now
 	}
 	res, err := s.db.Exec(
-		`INSERT INTO tasks (title, notes, due_date, priority, recurrence, person_id, done, done_at, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO tasks (title, notes, due_date, priority, recurrence, person_id, done, done_at, created_by, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		strings.TrimSpace(t.Title), t.Notes, strings.TrimSpace(t.DueDate), strings.TrimSpace(t.Priority),
-		strings.TrimSpace(t.Recurrence), t.PersonID, boolInt(t.Done), doneAt, now, now,
+		strings.TrimSpace(t.Recurrence), t.PersonID, boolInt(t.Done), doneAt, strings.TrimSpace(t.CreatedBy), now, now,
 	)
 	if err != nil {
 		return t, err

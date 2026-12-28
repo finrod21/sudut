@@ -56,6 +56,8 @@ type ChatMessage struct {
 	Pinned        bool                  `json:"pinned"`
 	ExpiresAt     string                `json:"expires_at,omitempty"`
 	BurnAfterRead bool                  `json:"burn_after_read,omitempty"`
+	IsBot         bool                  `json:"is_bot,omitempty"`
+	ActorToken    string                `json:"actor_token,omitempty"`
 	CreatedAt     string                `json:"created_at"`
 }
 
@@ -406,12 +408,12 @@ func (s *Store) deleteChatRoom(id int64) error {
 
 func (s *Store) scanChatMessage(row interface{ Scan(...any) error }) (ChatMessage, error) {
 	var m ChatMessage
-	var pinned, burn int
+	var pinned, burn, isBot int
 	var fileID, replyID sql.NullInt64
 	var fOrig, fStored, fMime, fEntity, fNotes, fCreated sql.NullString
 	var fSize, fEntityID sql.NullInt64
 	err := row.Scan(
-		&m.ID, &m.RoomID, &m.Sender, &m.Body, &fileID, &replyID, &pinned, &m.ExpiresAt, &burn, &m.CreatedAt,
+		&m.ID, &m.RoomID, &m.Sender, &m.Body, &fileID, &replyID, &pinned, &m.ExpiresAt, &burn, &isBot, &m.ActorToken, &m.CreatedAt,
 		&fOrig, &fStored, &fMime, &fSize, &fEntity, &fEntityID, &fNotes, &fCreated,
 	)
 	if err != nil {
@@ -419,6 +421,7 @@ func (s *Store) scanChatMessage(row interface{ Scan(...any) error }) (ChatMessag
 	}
 	m.Pinned = pinned == 1
 	m.BurnAfterRead = burn == 1
+	m.IsBot = isBot == 1
 	if replyID.Valid {
 		v := replyID.Int64
 		m.ReplyToID = &v
@@ -442,7 +445,7 @@ func (s *Store) scanChatMessage(row interface{ Scan(...any) error }) (ChatMessag
 }
 
 const chatMsgSelect = `
-SELECT m.id, m.room_id, m.sender, m.body, m.file_id, m.reply_to_id, m.pinned, m.expires_at, m.burn_after_read, m.created_at,
+SELECT m.id, m.room_id, m.sender, m.body, m.file_id, m.reply_to_id, m.pinned, m.expires_at, m.burn_after_read, m.is_bot, m.actor_token, m.created_at,
        f.orig_name, f.stored_name, f.mime_type, f.size_bytes, f.entity_type, f.entity_id, f.notes, f.created_at
 FROM chat_messages m
 LEFT JOIN files f ON f.id = m.file_id `
@@ -601,6 +604,10 @@ func (s *Store) createChatMessageWithReply(roomID int64, sender, body string, fi
 }
 
 func (s *Store) createChatMessageFull(roomID int64, sender, body string, fileID, replyToID *int64, burnAfterRead bool) (ChatMessage, error) {
+	return s.createChatMessageAttributed(roomID, sender, body, fileID, replyToID, burnAfterRead, false, "")
+}
+
+func (s *Store) createChatMessageAttributed(roomID int64, sender, body string, fileID, replyToID *int64, burnAfterRead, isBot bool, actorToken string) (ChatMessage, error) {
 	if roomID <= 0 {
 		if err := s.db.QueryRow(`SELECT id FROM chat_rooms ORDER BY id ASC LIMIT 1`).Scan(&roomID); err != nil {
 			return ChatMessage{}, errors.New("no chat room found")
@@ -646,8 +653,8 @@ func (s *Store) createChatMessageFull(roomID int64, sender, body string, fileID,
 		fid = *fileID
 	}
 	res, err := s.db.Exec(
-		`INSERT INTO chat_messages (room_id, sender, body, file_id, reply_to_id, pinned, expires_at, burn_after_read, created_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)`,
-		roomID, sender, body, fid, rid, expAt, burnInt, ts,
+		`INSERT INTO chat_messages (room_id, sender, body, file_id, reply_to_id, pinned, expires_at, burn_after_read, is_bot, actor_token, created_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
+		roomID, sender, body, fid, rid, expAt, burnInt, boolInt(isBot), strings.TrimSpace(actorToken), ts,
 	)
 	if err != nil {
 		return ChatMessage{}, err
@@ -789,6 +796,15 @@ func (srv *Server) handleChatRooms(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		if tok := authTokenFromCtx(r); tok != nil && tok.AllowedRoomIDs != "" {
+			filtered := []ChatRoom{}
+			for _, rm := range rooms {
+				if tok.allowsRoom(rm.ID) {
+					filtered = append(filtered, rm)
+				}
+			}
+			rooms = filtered
+		}
 		writeJSON(w, http.StatusOK, rooms)
 	case http.MethodPost:
 		var body struct {
@@ -817,6 +833,33 @@ func (srv *Server) handleChatRoomByID(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		writeErr(w, http.StatusBadRequest, "invalid room id")
 		return
+	}
+	tok := authTokenFromCtx(r)
+	if len(parts) == 2 && parts[1] == "alert" {
+		if tok != nil && !tok.hasScope("alert:send") {
+			writeErr(w, http.StatusForbidden, "token missing required scope: alert:send")
+			return
+		}
+		if tok != nil && !tok.allowsRoom(id) {
+			writeErr(w, http.StatusForbidden, "token not allowed in this room")
+			return
+		}
+		srv.handleChatRoomAlert(w, r, id)
+		return
+	}
+	if tok != nil {
+		need := "chat:write"
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			need = "chat:read"
+		}
+		if !tok.hasScope(need) {
+			writeErr(w, http.StatusForbidden, "token missing required scope: "+need)
+			return
+		}
+		if !tok.allowsRoom(id) {
+			writeErr(w, http.StatusForbidden, "token not allowed in this room")
+			return
+		}
 	}
 	if len(parts) == 2 {
 		switch parts[1] {
@@ -938,12 +981,22 @@ func (srv *Server) handleChatRoomByID(w http.ResponseWriter, r *http.Request) {
 func (srv *Server) handleChatMessages(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
+		tok := authTokenFromCtx(r)
 		roomID, _ := strconv.ParseInt(r.URL.Query().Get("room_id"), 10, 64)
 		if roomID <= 0 {
 			rooms, err := srv.store.listChatRooms()
-			if err == nil && len(rooms) > 0 {
-				roomID = rooms[0].ID
+			if err == nil {
+				for _, rm := range rooms {
+					if tok == nil || tok.allowsRoom(rm.ID) {
+						roomID = rm.ID
+						break
+					}
+				}
 			}
+		}
+		if tok != nil && !tok.allowsRoom(roomID) {
+			writeErr(w, http.StatusForbidden, "token not allowed in this room")
+			return
 		}
 		beforeID, _ := strconv.ParseInt(r.URL.Query().Get("before_id"), 10, 64)
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
@@ -973,11 +1026,23 @@ func (srv *Server) handleChatMessages(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "invalid JSON")
 			return
 		}
-		msg, err := srv.store.createChatMessageFull(body.RoomID, body.Sender, body.Body, body.FileID, body.ReplyToID, body.BurnAfterRead)
+		tok := authTokenFromCtx(r)
+		if tok != nil && body.RoomID > 0 && !tok.allowsRoom(body.RoomID) {
+			writeErr(w, http.StatusForbidden, "token not allowed in this room")
+			return
+		}
+		var isBot bool
+		var actorTok string
+		if tok != nil {
+			isBot = tok.IsBot
+			actorTok = tok.Name
+		}
+		msg, err := srv.store.createChatMessageAttributed(body.RoomID, body.Sender, body.Body, body.FileID, body.ReplyToID, body.BurnAfterRead, isBot, actorTok)
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		srv.store.recordAgentAudit(tok, "chat_send", "chat_room", msg.RoomID)
 		liveChat.publish(ChatEvent{Type: "message_created", RoomID: msg.RoomID, ID: msg.ID, Message: &msg})
 		srv.enqueuePeerMessage(msg)
 		writeJSON(w, http.StatusCreated, msg)
@@ -1110,7 +1175,21 @@ func (srv *Server) handleChatMultipartUpload(w http.ResponseWriter, r *http.Requ
 		id := fileRec.ID
 		fid = &id
 	}
-	msg, err := srv.store.createChatMessageFull(roomID, sender, body, fid, replyToID, burnAfterRead)
+	tok := authTokenFromCtx(r)
+	if tok != nil && roomID > 0 && !tok.allowsRoom(roomID) {
+		if fileRec != nil {
+			_ = srv.store.deleteFile(fileRec.ID)
+		}
+		writeErr(w, http.StatusForbidden, "token not allowed in this room")
+		return
+	}
+	var isBot bool
+	var actorTok string
+	if tok != nil {
+		isBot = tok.IsBot
+		actorTok = tok.Name
+	}
+	msg, err := srv.store.createChatMessageAttributed(roomID, sender, body, fid, replyToID, burnAfterRead, isBot, actorTok)
 	if err != nil {
 		if fileRec != nil {
 			_ = srv.store.deleteFile(fileRec.ID)
@@ -1118,6 +1197,7 @@ func (srv *Server) handleChatMultipartUpload(w http.ResponseWriter, r *http.Requ
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	srv.store.recordAgentAudit(tok, "chat_send", "chat_room", msg.RoomID)
 	liveChat.publish(ChatEvent{Type: "message_created", RoomID: msg.RoomID, ID: msg.ID, Message: &msg})
 	srv.enqueuePeerMessage(msg)
 	writeJSON(w, http.StatusCreated, msg)
@@ -1130,6 +1210,13 @@ func (srv *Server) handleChatMessageByID(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		writeErr(w, http.StatusBadRequest, "invalid id")
 		return
+	}
+	tok := authTokenFromCtx(r)
+	if tok != nil && tok.AllowedRoomIDs != "" {
+		if cur, err := srv.store.getChatMessage(id); err == nil && !tok.allowsRoom(cur.RoomID) {
+			writeErr(w, http.StatusForbidden, "token not allowed in this room")
+			return
+		}
 	}
 	if len(parts) == 2 && parts[1] == "react" && r.Method == http.MethodPost {
 		var body struct {
@@ -1190,6 +1277,7 @@ func (srv *Server) handleChatMessageByID(w http.ResponseWriter, r *http.Request)
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		srv.store.recordAgentAudit(tok, "chat_edit", "chat_message", id)
 		liveChat.publish(ChatEvent{Type: "message_updated", RoomID: msg.RoomID, ID: msg.ID, Message: &msg})
 		writeJSON(w, http.StatusOK, msg)
 	case http.MethodDelete:
@@ -1202,6 +1290,7 @@ func (srv *Server) handleChatMessageByID(w http.ResponseWriter, r *http.Request)
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		srv.store.recordAgentAudit(tok, "chat_delete", "chat_message", id)
 		liveChat.publish(ChatEvent{Type: "message_deleted", RoomID: roomID, ID: id})
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	default:

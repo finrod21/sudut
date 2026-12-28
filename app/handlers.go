@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
@@ -98,16 +99,34 @@ func (srv *Server) clearFailures(ip string) {
 	delete(srv.failures, ip)
 }
 
-func (srv *Server) authKind(r *http.Request) string {
+type authCtxKey struct{}
+
+type authPrincipal struct {
+	kind  string // "session" or "token"
+	token *APIToken
+}
+
+func (srv *Server) resolveAuth(r *http.Request) authPrincipal {
 	if c, err := r.Cookie(sessionCookieName); err == nil && srv.store.validSession(c.Value) {
-		return "session"
+		return authPrincipal{kind: "session"}
 	}
 	if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
-		if srv.store.verifyAPIToken(strings.TrimPrefix(auth, "Bearer ")) {
-			return "token"
+		if tok, ok := srv.store.verifyAPITokenMeta(strings.TrimPrefix(auth, "Bearer ")); ok {
+			return authPrincipal{kind: "token", token: tok}
 		}
 	}
-	return ""
+	return authPrincipal{}
+}
+
+func (srv *Server) authKind(r *http.Request) string {
+	return srv.resolveAuth(r).kind
+}
+
+func authTokenFromCtx(r *http.Request) *APIToken {
+	if p, ok := r.Context().Value(authCtxKey{}).(authPrincipal); ok {
+		return p.token
+	}
+	return nil
 }
 
 func (srv *Server) isAuthed(r *http.Request) bool {
@@ -116,12 +135,31 @@ func (srv *Server) isAuthed(r *http.Request) bool {
 
 func (srv *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !srv.isAuthed(r) {
+		p := srv.resolveAuth(r)
+		if p.kind == "" {
 			writeErr(w, http.StatusUnauthorized, "authentication required")
 			return
 		}
-		next(w, r)
+		ctx := context.WithValue(r.Context(), authCtxKey{}, p)
+		next(w, r.WithContext(ctx))
 	}
+}
+
+func (srv *Server) requireScope(readScope, writeScope string, next http.HandlerFunc) http.HandlerFunc {
+	return srv.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		tok := authTokenFromCtx(r)
+		if tok != nil {
+			need := writeScope
+			if r.Method == http.MethodGet || r.Method == http.MethodHead {
+				need = readScope
+			}
+			if !tok.hasScope(need) {
+				writeErr(w, http.StatusForbidden, "token missing required scope: "+need)
+				return
+			}
+		}
+		next(w, r)
+	})
 }
 
 func (srv *Server) requireSession(next http.HandlerFunc) http.HandlerFunc {
@@ -434,6 +472,13 @@ func (srv *Server) handleClips(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		if tok := authTokenFromCtx(r); tok != nil && !tok.hasScope("secrets:read") {
+			for i := range items {
+				if items[i].IsSecret || items[i].Kind == "secret" {
+					items[i].Content = ""
+				}
+			}
+		}
 		writeJSON(w, http.StatusOK, items)
 	case http.MethodPost:
 		var c Clip
@@ -445,11 +490,16 @@ func (srv *Server) handleClips(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "content is required")
 			return
 		}
+		tok := authTokenFromCtx(r)
+		if tok != nil {
+			c.CreatedBy = tok.Name
+		}
 		created, err := srv.store.createClip(c)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		srv.store.recordAgentAudit(tok, "clip_create", "clip", created.ID)
 		writeJSON(w, http.StatusCreated, created)
 	default:
 		writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -493,12 +543,14 @@ func (srv *Server) handleClipByID(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		srv.store.recordAgentAudit(authTokenFromCtx(r), "clip_update", "clip", id)
 		writeJSON(w, http.StatusOK, updated)
 	case http.MethodDelete:
 		if err := srv.store.deleteClip(id); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		srv.store.recordAgentAudit(authTokenFromCtx(r), "clip_delete", "clip", id)
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	default:
 		writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -527,11 +579,16 @@ func (srv *Server) handleNotes(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "title or body is required")
 			return
 		}
+		tok := authTokenFromCtx(r)
+		if tok != nil {
+			n.CreatedBy = tok.Name
+		}
 		created, err := srv.store.createNote(n)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		srv.store.recordAgentAudit(tok, "note_create", "note", created.ID)
 		writeJSON(w, http.StatusCreated, created)
 	default:
 		writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -560,12 +617,14 @@ func (srv *Server) handleNoteByID(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		srv.store.recordAgentAudit(authTokenFromCtx(r), "note_update", "note", id)
 		writeJSON(w, http.StatusOK, updated)
 	case http.MethodDelete:
 		if err := srv.store.deleteNote(id); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		srv.store.recordAgentAudit(authTokenFromCtx(r), "note_delete", "note", id)
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	default:
 		writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -1075,11 +1134,16 @@ func (srv *Server) handleMoney(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "amount must be > 0")
 			return
 		}
+		tok := authTokenFromCtx(r)
+		if tok != nil {
+			tx.CreatedBy = tok.Name
+		}
 		created, err := srv.store.createMoneyTx(tx)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		srv.store.recordAgentAudit(tok, "money_create", "money_tx", created.ID)
 		writeJSON(w, http.StatusCreated, created)
 	default:
 		writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -1112,12 +1176,14 @@ func (srv *Server) handleMoneyByID(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		srv.store.recordAgentAudit(authTokenFromCtx(r), "money_update", "money_tx", id)
 		writeJSON(w, http.StatusOK, updated)
 	case http.MethodDelete:
 		if err := srv.store.deleteMoneyTx(id); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		srv.store.recordAgentAudit(authTokenFromCtx(r), "money_delete", "money_tx", id)
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	default:
 		writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -1231,27 +1297,51 @@ func (srv *Server) handleTokens(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, items)
 	case http.MethodPost:
 		var req struct {
-			Name string `json:"name"`
+			Name           string `json:"name"`
+			Scopes         string `json:"scopes"`
+			AllowedRoomIDs string `json:"allowed_room_ids"`
+			IsBot          *bool  `json:"is_bot"`
 		}
 		if err := decodeBody(w, r, &req); err != nil {
 			writeErr(w, http.StatusBadRequest, "invalid json")
 			return
 		}
-		meta, raw, err := srv.store.createAPIToken(req.Name)
+		isBot := true
+		if req.IsBot != nil {
+			isBot = *req.IsBot
+		}
+		meta, raw, err := srv.store.createAPITokenWithOptions(req.Name, req.Scopes, req.AllowedRoomIDs, isBot)
 		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{
-			"id":         meta.ID,
-			"name":       meta.Name,
-			"prefix":     meta.Prefix,
-			"created_at": meta.CreatedAt,
-			"token":      raw, // returned ONCE
+			"id":               meta.ID,
+			"name":             meta.Name,
+			"prefix":           meta.Prefix,
+			"scopes":           meta.Scopes,
+			"allowed_room_ids": meta.AllowedRoomIDs,
+			"is_bot":           meta.IsBot,
+			"created_at":       meta.CreatedAt,
+			"token":            raw, // returned ONCE
 		})
 	default:
 		writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
 	}
+}
+
+func (srv *Server) handleTokenAudit(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	items, err := srv.store.listAgentAudit(limit)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
 }
 
 func (srv *Server) handleTokenByID(w http.ResponseWriter, r *http.Request) {
@@ -1721,11 +1811,16 @@ func (srv *Server) handleTasks(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "title is required")
 			return
 		}
+		tok := authTokenFromCtx(r)
+		if tok != nil {
+			t.CreatedBy = tok.Name
+		}
 		created, err := srv.store.createTask(t)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		srv.store.recordAgentAudit(tok, "task_create", "task", created.ID)
 		writeJSON(w, http.StatusCreated, created)
 	default:
 		writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -1758,6 +1853,7 @@ func (srv *Server) handleTaskByID(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		srv.store.recordAgentAudit(authTokenFromCtx(r), "task_update", "task", id)
 		if spawned != nil {
 			writeJSON(w, http.StatusOK, map[string]any{"task": updated, "spawned": spawned})
 			return
@@ -1768,6 +1864,7 @@ func (srv *Server) handleTaskByID(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		srv.store.recordAgentAudit(authTokenFromCtx(r), "task_delete", "task", id)
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	default:
 		writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -2034,41 +2131,68 @@ func (srv *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	clips, _ := srv.store.listClips(q, "", 25)
-	notes, _ := srv.store.listNotes(q, "", "", 25)
-	people, _ := srv.store.listPeople(q, "")
-	tasks, _ := srv.store.listTasks("all", q, 0)
-	allLogs, _ := srv.store.listInteractions(0, 200)
-	ql := strings.ToLower(q)
+	tok := authTokenFromCtx(r)
+	clips := []Clip{}
+	if tok == nil || tok.hasScope("clips:read") {
+		clips, _ = srv.store.listClips(q, "", 25)
+		if tok != nil && !tok.hasScope("secrets:read") {
+			for i := range clips {
+				if clips[i].IsSecret || clips[i].Kind == "secret" {
+					clips[i].Content = ""
+				}
+			}
+		}
+	}
+	notes := []Note{}
+	if tok == nil || tok.hasScope("notes:read") {
+		notes, _ = srv.store.listNotes(q, "", "", 25)
+	}
+	people := []Person{}
 	logs := []Interaction{}
-	for _, it := range allLogs {
-		if strings.Contains(strings.ToLower(it.Summary), ql) || strings.Contains(strings.ToLower(it.PersonName), ql) {
-			logs = append(logs, it)
-			if len(logs) >= 20 {
-				break
-			}
-		}
-	}
-	allGifts, _ := srv.store.listGifts(0)
 	gifts := []Gift{}
-	for _, g := range allGifts {
-		if strings.Contains(strings.ToLower(g.Name), ql) || strings.Contains(strings.ToLower(g.Notes), ql) {
-			gifts = append(gifts, g)
-			if len(gifts) >= 20 {
-				break
+	ql := strings.ToLower(q)
+	if tok == nil || tok.hasScope("people:read") {
+		people, _ = srv.store.listPeople(q, "")
+		allLogs, _ := srv.store.listInteractions(0, 200)
+		for _, it := range allLogs {
+			if strings.Contains(strings.ToLower(it.Summary), ql) || strings.Contains(strings.ToLower(it.PersonName), ql) {
+				logs = append(logs, it)
+				if len(logs) >= 20 {
+					break
+				}
+			}
+		}
+		allGifts, _ := srv.store.listGifts(0)
+		for _, g := range allGifts {
+			if strings.Contains(strings.ToLower(g.Name), ql) || strings.Contains(strings.ToLower(g.Notes), ql) {
+				gifts = append(gifts, g)
+				if len(gifts) >= 20 {
+					break
+				}
 			}
 		}
 	}
-	money, _ := srv.store.listMoneyTx("", "", "", "", q, 25)
-	qrs, _ := srv.store.listQRCodes("", "all", q, 25)
-	bms, _ := srv.store.listBookmarks("all", q, 25)
-	allFiles, _ := srv.store.listFiles("", 0)
+	tasks := []Task{}
+	if tok == nil || tok.hasScope("tasks:read") {
+		tasks, _ = srv.store.listTasks("all", q, 0)
+	}
+	money := []MoneyTx{}
+	if tok == nil || tok.hasScope("money:read") {
+		money, _ = srv.store.listMoneyTx("", "", "", "", q, 25)
+	}
+	qrs := []QRItem{}
+	bms := []Bookmark{}
 	matchedFiles := []FileItem{}
-	for _, f := range allFiles {
-		if strings.Contains(strings.ToLower(f.OrigName), ql) || strings.Contains(strings.ToLower(f.Notes), ql) {
-			matchedFiles = append(matchedFiles, f)
-			if len(matchedFiles) >= 20 {
-				break
+	if tok == nil || tok.hasScope("full") {
+		qrs, _ = srv.store.listQRCodes("", "all", q, 25)
+		bms, _ = srv.store.listBookmarks("all", q, 25)
+		allFiles, _ := srv.store.listFiles("", 0)
+		for _, f := range allFiles {
+			if strings.Contains(strings.ToLower(f.OrigName), ql) || strings.Contains(strings.ToLower(f.Notes), ql) {
+				matchedFiles = append(matchedFiles, f)
+				if len(matchedFiles) >= 20 {
+					break
+				}
 			}
 		}
 	}
@@ -2093,6 +2217,10 @@ func (srv *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		writeJSON(w, http.StatusOK, srv.store.publicSettings())
 	case http.MethodPut:
+		if tok := authTokenFromCtx(r); tok != nil && !tok.hasScope("full") {
+			writeErr(w, http.StatusForbidden, "token missing required scope: full")
+			return
+		}
 		var req map[string]string
 		if err := decodeBody(w, r, &req); err != nil {
 			writeErr(w, http.StatusBadRequest, "invalid json")

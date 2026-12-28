@@ -472,6 +472,20 @@ func (srv *Server) handleChatRoomShares(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusBadRequest, "invalid room id")
 		return
 	}
+	if tok := authTokenFromCtx(r); tok != nil {
+		need := "chat:write"
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			need = "chat:read"
+		}
+		if !tok.hasScope(need) {
+			writeErr(w, http.StatusForbidden, "token missing required scope: "+need)
+			return
+		}
+		if !tok.allowsRoom(roomID) {
+			writeErr(w, http.StatusForbidden, "token not allowed in this room")
+			return
+		}
+	}
 	switch r.Method {
 	case http.MethodGet:
 		items, err := srv.store.listChatShares(roomID)

@@ -314,13 +314,27 @@ CREATE TABLE IF NOT EXISTS money_tx (
 CREATE INDEX IF NOT EXISTS idx_money_date ON money_tx(tx_date DESC);
 
 CREATE TABLE IF NOT EXISTS api_tokens (
-	id         INTEGER PRIMARY KEY AUTOINCREMENT,
-	name       TEXT NOT NULL,
-	token_hash TEXT NOT NULL UNIQUE,
-	prefix     TEXT NOT NULL,
-	last_used  TEXT NOT NULL DEFAULT '',
-	created_at TEXT NOT NULL
+	id               INTEGER PRIMARY KEY AUTOINCREMENT,
+	name             TEXT NOT NULL,
+	token_hash       TEXT NOT NULL UNIQUE,
+	prefix           TEXT NOT NULL,
+	scopes           TEXT NOT NULL DEFAULT 'full',
+	allowed_room_ids TEXT NOT NULL DEFAULT '',
+	is_bot           INTEGER NOT NULL DEFAULT 1,
+	last_used        TEXT NOT NULL DEFAULT '',
+	created_at       TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS agent_audit (
+	id          INTEGER PRIMARY KEY AUTOINCREMENT,
+	token_id    INTEGER NOT NULL DEFAULT 0,
+	token_name  TEXT NOT NULL DEFAULT '',
+	action      TEXT NOT NULL,
+	target_type TEXT NOT NULL DEFAULT '',
+	target_id   INTEGER NOT NULL DEFAULT 0,
+	created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_agent_audit_id ON agent_audit(id DESC);
 
 CREATE TABLE IF NOT EXISTS qr_codes (
 	id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -576,6 +590,15 @@ CREATE INDEX IF NOT EXISTS idx_peer_outbox_pending ON peer_outbox(sent_at, next_
 		{"chat_rooms", "bg_dim", "TEXT NOT NULL DEFAULT '0.65'"},
 		{"chat_rooms", "ttl_seconds", "INTEGER NOT NULL DEFAULT 0"},
 		{"chat_rooms", "archived", "INTEGER NOT NULL DEFAULT 0"},
+		{"api_tokens", "scopes", "TEXT NOT NULL DEFAULT 'full'"},
+		{"api_tokens", "allowed_room_ids", "TEXT NOT NULL DEFAULT ''"},
+		{"api_tokens", "is_bot", "INTEGER NOT NULL DEFAULT 1"},
+		{"chat_messages", "is_bot", "INTEGER NOT NULL DEFAULT 0"},
+		{"chat_messages", "actor_token", "TEXT NOT NULL DEFAULT ''"},
+		{"clips", "created_by", "TEXT NOT NULL DEFAULT ''"},
+		{"notes", "created_by", "TEXT NOT NULL DEFAULT ''"},
+		{"tasks", "created_by", "TEXT NOT NULL DEFAULT ''"},
+		{"money_tx", "created_by", "TEXT NOT NULL DEFAULT ''"},
 	}
 	for _, a := range alters {
 		if err := s.ensureColumn(a[0], a[1], a[2]); err != nil {

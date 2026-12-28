@@ -22,6 +22,7 @@ type MoneyTx struct {
 	PersonID   *int64  `json:"person_id"`
 	PersonName string  `json:"person_name,omitempty"`
 	Tags       string  `json:"tags"`
+	CreatedBy  string  `json:"created_by,omitempty"`
 	CreatedAt  string  `json:"created_at"`
 	UpdatedAt  string  `json:"updated_at"`
 }
@@ -111,7 +112,7 @@ func (s *Store) listMoneyTx(month, kind, category, account, query string, limit 
 	}
 	args = append(args, limit)
 	rows, err := s.db.Query(fmt.Sprintf(`
-		SELECT t.id, t.tx_date, t.kind, t.amount, t.currency, t.category, t.account, t.note, t.person_id, COALESCE(p.name, ''), t.tags, t.created_at, t.updated_at
+		SELECT t.id, t.tx_date, t.kind, t.amount, t.currency, t.category, t.account, t.note, t.person_id, COALESCE(p.name, ''), t.tags, t.created_by, t.created_at, t.updated_at
 		FROM money_tx t
 		LEFT JOIN people p ON p.id = t.person_id
 		%s
@@ -126,7 +127,7 @@ func (s *Store) listMoneyTx(month, kind, category, account, query string, limit 
 	for rows.Next() {
 		var tx MoneyTx
 		var pid sql.NullInt64
-		if err := rows.Scan(&tx.ID, &tx.TxDate, &tx.Kind, &tx.Amount, &tx.Currency, &tx.Category, &tx.Account, &tx.Note, &pid, &tx.PersonName, &tx.Tags, &tx.CreatedAt, &tx.UpdatedAt); err != nil {
+		if err := rows.Scan(&tx.ID, &tx.TxDate, &tx.Kind, &tx.Amount, &tx.Currency, &tx.Category, &tx.Account, &tx.Note, &pid, &tx.PersonName, &tx.Tags, &tx.CreatedBy, &tx.CreatedAt, &tx.UpdatedAt); err != nil {
 			return nil, err
 		}
 		if pid.Valid {
@@ -162,11 +163,11 @@ func (s *Store) createMoneyTx(tx MoneyTx) (MoneyTx, error) {
 		tx.Account = "Cash"
 	}
 	res, err := s.db.Exec(
-		`INSERT INTO money_tx (tx_date, kind, amount, currency, category, account, note, person_id, tags, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO money_tx (tx_date, kind, amount, currency, category, account, note, person_id, tags, created_by, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		strings.TrimSpace(tx.TxDate), tx.Kind, tx.Amount, tx.Currency,
 		strings.TrimSpace(tx.Category), strings.TrimSpace(tx.Account), strings.TrimSpace(tx.Note),
-		tx.PersonID, strings.TrimSpace(tx.Tags), now, now,
+		tx.PersonID, strings.TrimSpace(tx.Tags), strings.TrimSpace(tx.CreatedBy), now, now,
 	)
 	if err != nil {
 		return tx, err
