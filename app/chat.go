@@ -832,6 +832,9 @@ func (srv *Server) handleChatRoomByID(w http.ResponseWriter, r *http.Request) {
 			}
 			srv.publishCallSignal(id, rmName, actor, false, r, w)
 			return
+		case "alert":
+			srv.handleChatRoomAlert(w, r, id)
+			return
 		}
 	}
 	if r.Method == http.MethodPatch {

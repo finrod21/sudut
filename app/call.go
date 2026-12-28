@@ -18,6 +18,10 @@ type callSignalPayload struct {
 	CallID    string          `json:"call_id"`
 	Kind      string          `json:"kind"` // ring, accept, decline, offer, answer, ice, hangup
 	Video     bool            `json:"video,omitempty"`
+	Alert     bool            `json:"alert,omitempty"`
+	Severity  string          `json:"severity,omitempty"`
+	Title     string          `json:"title,omitempty"`
+	MsgID     int64           `json:"msg_id,omitempty"`
 	SDP       json.RawMessage `json:"sdp,omitempty"`
 	Candidate json.RawMessage `json:"candidate,omitempty"`
 }

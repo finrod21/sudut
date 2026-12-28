@@ -243,6 +243,56 @@ window.PortalCall = (() => {
       if (!sig || !sig.call_id) return;
       if ((ev.actor || "").toLowerCase() === myName().toLowerCase()) return;
 
+      if (sig.kind === "ring" && sig.alert) {
+        const alertTitle = sig.title || "Urgent alert";
+        const alertSender = ev.actor || "Agent";
+        startBeep();
+        if (ringEl) ringEl.remove();
+        ringEl = document.createElement("div");
+        ringEl.className = "pcall-ring";
+        ringEl.style.borderColor = "#f87171";
+        ringEl.innerHTML = `
+          <div class="pc-meta">
+            <div class="pc-name" id="palert-name"></div>
+            <div class="pc-sub" id="palert-sub"></div>
+          </div>
+          <button type="button" class="pcall-btn ok" id="palert-ack">Ack</button>
+          <button type="button" class="pcall-btn bad" id="palert-dis">Dismiss</button>
+        `;
+        ringEl.querySelector("#palert-name").textContent = "🚨 " + alertSender;
+        ringEl.querySelector("#palert-sub").textContent = alertTitle;
+        document.body.appendChild(ringEl);
+        const closeAlert = () => {
+          stopBeep();
+          ringEl?.remove();
+          ringEl = null;
+        };
+        ringEl.querySelector("#palert-dis").onclick = closeAlert;
+        ringEl.querySelector("#palert-ack").onclick = async () => {
+          closeAlert();
+          try {
+            if (typeof opts.sendAck === "function") {
+              await opts.sendAck(ev.room_id, sig.msg_id, alertSender);
+            } else if (ev.room_id) {
+              await fetch("/api/chat/messages", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  room_id: ev.room_id,
+                  sender: myName(),
+                  body: `✓ Acknowledged (${alertSender})`,
+                  reply_to_id: sig.msg_id || null,
+                }),
+              });
+            }
+            toast("Alert acknowledged");
+          } catch {
+            toast("Could not send acknowledgement");
+          }
+        };
+        return;
+      }
+
       if (sig.kind === "ring") {
         if (callId) { send({ kind: "decline", call_id: sig.call_id }); return; }
         callId = sig.call_id;
