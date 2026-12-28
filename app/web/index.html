@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#0d1117" />
+  <meta name="theme-color" content="#080b12" />
   <title>Sudut</title>
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="manifest" href="/manifest.json" />
@@ -13,9 +13,14 @@
   <!-- Login view -->
   <div id="login-view" class="login-wrap hidden">
     <form id="login-form" class="login-card">
-      <div class="brand-mark">◈</div>
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+          <path d="M5 19V7a2 2 0 0 1 2-2h12" stroke="#60a5fa" stroke-width="2.6" stroke-linecap="round"/>
+          <circle cx="15.5" cy="15.5" r="4" fill="#34d399"/>
+        </svg>
+      </div>
       <h1>Sudut</h1>
-      <p class="muted">Personal CRM · Notes · Clips · Private Hub</p>
+      <p class="muted">Your quiet corner · Chat · Calls · Notes</p>
       <input id="login-password" type="password" placeholder="Password" autocomplete="current-password" required />
       <button type="submit" class="btn primary full">Unlock</button>
       <div id="login-error" class="error-text hidden"></div>
@@ -26,9 +31,14 @@
   <div id="app-view" class="app hidden">
     <aside class="sidebar">
       <div class="brand">
-        <span class="brand-mark sm">◈</span>
+        <span class="brand-mark sm" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+            <path d="M5 19V7a2 2 0 0 1 2-2h12" stroke="#60a5fa" stroke-width="2.6" stroke-linecap="round"/>
+            <circle cx="15.5" cy="15.5" r="4" fill="#34d399"/>
+          </svg>
+        </span>
         <span class="brand-name">Sudut</span>
-        <span class="ver-pill">v2</span>
+        <span class="ver-pill">v3</span>
       </div>
       <nav class="nav" id="sidebar-nav">
         <button data-tab="home" class="active"><span>⌂</span> Today</button>

@@ -1,10 +1,10 @@
 {
-  "name": "Sudut — Personal OS & Private Chat",
+  "name": "Sudut — Your Quiet Corner",
   "short_name": "Sudut",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0d1117",
-  "theme_color": "#0d1117",
+  "background_color": "#080b12",
+  "theme_color": "#080b12",
   "icons": [
     {
       "src": "/icon.svg",

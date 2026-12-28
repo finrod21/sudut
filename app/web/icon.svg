@@ -1,6 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <rect width="128" height="128" rx="28" fill="#0d1117"/>
-  <rect x="8" y="8" width="112" height="112" rx="22" fill="#161b22" stroke="#58a6ff" stroke-width="3"/>
-  <path d="M64 26 L98 64 L64 102 L30 64 Z" fill="none" stroke="#58a6ff" stroke-width="7" stroke-linejoin="round"/>
-  <circle cx="64" cy="64" r="10" fill="#58a6ff"/>
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="128" height="128" viewBox="0 0 128 128">
+  <title>Untitled-5</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path id="bg" d="M28 0 L100 0 C115.464 0 128 12.536 128 28 L128 100 C128 115.464 115.464 128 100 128 L28 128 C12.536 128 0 115.464 0 100 L0 28 C0 12.536 12.536 0 28 0 Z" fill="#080b12"/>
+    <path id="inner" d="M30 8 L98 8 C110.15 8 120 17.85 120 30 L120 98 C120 110.15 110.15 120 98 120 L30 120 C17.85 120 8 110.15 8 98 L8 30 C8 17.85 17.85 8 30 8 Z" fill="#10192b" stroke="#2d4a75" stroke-width="2.6" stroke-miterlimit="10"/>
+    <path id="corner_stroke" d="M34 94 L34 45 C34 37.667 37.667 34 45 34 L94 34" fill="none" stroke="#60a5fa" stroke-width="11" stroke-linecap="round" stroke-miterlimit="10"/>
+    <circle id="corner_dot" cx="77" cy="77" r="15" fill="#34d399"/>
+  </g>
 </svg>

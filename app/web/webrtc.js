@@ -10,9 +10,9 @@ window.PortalCall = (() => {
       .pcall-ring .pc-name { font-weight:600; font-size:14px; }
       .pcall-ring .pc-sub { font-size:12px; color:#8b949e; }
       .pcall-btn { border:1px solid #30363d; background:#21262d; color:#e6edf3; border-radius:999px; padding:7px 12px; cursor:pointer; font-size:13px; font-weight:600; }
-      .pcall-btn.ok { background:#3fb950; border-color:#3fb950; color:#0d1117; }
+      .pcall-btn.ok { background:#34d399; border-color:#34d399; color:#032217; }
       .pcall-btn.bad { background:#f85149; border-color:#f85149; color:#fff; }
-      .pcall-overlay { position:fixed; right:14px; bottom:calc(68px + env(safe-area-inset-bottom,0px)); z-index:115; width:min(92vw,320px); background:#0d1117; border:1px solid #30363d; border-radius:16px; overflow:hidden; box-shadow:0 14px 36px rgba(0,0,0,.65); display:flex; flex-direction:column; color:#e6edf3; font-family:inherit; }
+      .pcall-overlay { position:fixed; right:14px; bottom:calc(68px + env(safe-area-inset-bottom,0px)); z-index:115; width:min(92vw,320px); background:#0c1220; border:1px solid rgba(148,163,184,.24); border-radius:16px; overflow:hidden; box-shadow:0 16px 40px rgba(0,0,0,.65); display:flex; flex-direction:column; color:#edf2f7; font-family:inherit; }
       .pcall-overlay.video { width:min(94vw,420px); }
       .pcall-stage { position:relative; background:#000; min-height:110px; display:flex; align-items:center; justify-content:center; }
       .pcall-overlay.video .pcall-stage { min-height:240px; }
