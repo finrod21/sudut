@@ -722,6 +722,9 @@ func (srv *Server) handlePublicChatAPI(w http.ResponseWriter, r *http.Request) {
 			"require_name": sh.RequireName,
 			"expires_at":   sh.ExpiresAt,
 		}
+		if srv.signupURL != "" {
+			resp["signup_url"] = srv.signupURL
+		}
 		if pub, _ := srv.store.getSetting("chat_bg_public"); pub != "0" {
 			var bgFID string
 			var rDim string

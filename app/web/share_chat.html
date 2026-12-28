@@ -116,6 +116,7 @@
         <button type="button" id="gal-btn" style="padding:4px 8px;font-size:11px">🖼 Gallery</button>
         <button type="button" id="copy-link-btn" style="padding:4px 8px;font-size:11px" title="Copy your personal chat link">🔗 Save Link</button>
         <button type="button" id="install-btn" class="hidden" style="padding:4px 8px;font-size:11px">📲 Install</button>
+        <a id="signup-link" class="pill hidden" target="_blank" rel="noopener noreferrer" style="text-decoration:none;color:var(--accent);border-color:rgba(88,166,255,.45)">Get your own →</a>
         <span id="nick-verified" class="pill verified hidden"></span>
         <input id="nick-input" style="width:125px;padding:4px 8px;font-size:12px" placeholder="Your name" maxlength="40" />
       </div>
@@ -376,6 +377,11 @@
         }
       };
       applyBg(info);
+      if (info.signup_url) {
+        const sl = $("#signup-link");
+        sl.href = info.signup_url;
+        sl.classList.remove("hidden");
+      }
       if (info.locked_name) {
         $("#nick-input").classList.add("hidden");
         const v = $("#nick-verified");

@@ -30,6 +30,7 @@ type Server struct {
 	startedAt time.Time
 	envHash   []byte
 	publicURL string
+	signupURL string
 	mu        sync.Mutex
 	failures  map[string][]time.Time
 }

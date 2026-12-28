@@ -18,7 +18,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-const portalVersion = "3.5.0"
+const portalVersion = "3.5.1"
 
 //go:embed web/*
 var webFS embed.FS
@@ -91,11 +91,16 @@ func main() {
 		}
 	}
 
+	signupURL := strings.TrimRight(strings.TrimSpace(os.Getenv("PORTAL_SIGNUP_URL")), "/")
+	if !strings.HasPrefix(signupURL, "https://") && !strings.HasPrefix(signupURL, "http://") {
+		signupURL = ""
+	}
 	srv := &Server{
 		store:     store,
 		startedAt: time.Now(),
 		envHash:   envHash,
 		publicURL: strings.TrimRight(strings.TrimSpace(os.Getenv("PORTAL_PUBLIC_URL")), "/"),
+		signupURL: signupURL,
 		failures:  map[string][]time.Time{},
 	}
 

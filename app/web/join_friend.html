@@ -51,6 +51,7 @@
     </label>
     <div id="err" class="err hidden"></div>
     <button type="submit" id="submit-btn">Join &amp; Open Private Chat</button>
+    <a id="signup-link" class="hidden" target="_blank" rel="noopener noreferrer" style="text-align:center;font-size:12px;color:var(--accent);text-decoration:none">Want your own private Sudut? Create one →</a>
   </form>
 
   <div id="loading" class="card"><p>Checking invite…</p></div>
@@ -73,6 +74,11 @@
       const info = await res.json();
       $("#loading").classList.add("hidden");
       if (info.label) $("#title").textContent = info.label;
+      if (info.signup_url) {
+        const sl = $("#signup-link");
+        sl.href = info.signup_url;
+        sl.classList.remove("hidden");
+      }
       if (info.needs_pass) {
         $("#pass-wrap").classList.remove("hidden");
         $("#pass").required = true;

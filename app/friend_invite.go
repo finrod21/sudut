@@ -435,14 +435,18 @@ func (srv *Server) handleFriendInviteJoinAPI(w http.ResponseWriter, r *http.Requ
 			writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{
+		resp := map[string]any{
 			"label":       inv.Label,
 			"needs_pass":  inv.HasPass,
 			"allow_media": inv.AllowMedia,
 			"max_uses":    inv.MaxUses,
 			"used_count":  inv.UsedCount,
 			"expires_at":  inv.ExpiresAt,
-		})
+		}
+		if srv.signupURL != "" {
+			resp["signup_url"] = srv.signupURL
+		}
+		writeJSON(w, http.StatusOK, resp)
 	case "register":
 		if r.Method != http.MethodPost {
 			writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
