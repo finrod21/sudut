@@ -38,6 +38,7 @@ window.PortalCall = (() => {
     let peerName = "";
     let muted = false;
     let camOff = false;
+    let facing = "user";
     let timer = null;
     let ringTimeout = null;
     let startAt = 0;
@@ -102,7 +103,7 @@ window.PortalCall = (() => {
           <span class="pcall-time" id="pcall-dur">${statusText}</span>
           <div class="pcall-controls">
             <button type="button" class="pcall-btn" id="pcall-mute">Mic</button>
-            ${isVideo ? `<button type="button" class="pcall-btn" id="pcall-cam">Cam</button>` : ""}
+            ${isVideo ? `<button type="button" class="pcall-btn" id="pcall-cam">Cam</button><button type="button" class="pcall-btn" id="pcall-flip">Flip</button>` : ""}
             <button type="button" class="pcall-btn bad" id="pcall-end">End</button>
           </div>
         </div>
@@ -119,6 +120,25 @@ window.PortalCall = (() => {
         camOff = !camOff;
         localStream?.getVideoTracks().forEach((t) => (t.enabled = !camOff));
         e.target.textContent = camOff ? "Cam Off" : "Cam";
+      };
+      const flipBtn = uiEl.querySelector("#pcall-flip");
+      if (flipBtn) flipBtn.onclick = async () => {
+        const nextFacing = facing === "user" ? "environment" : "user";
+        try {
+          const vs = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { exact: nextFacing } } });
+          const newTrack = vs.getVideoTracks()[0];
+          if (!newTrack) return;
+          const sender = pc?.getSenders().find((s) => s.track && s.track.kind === "video");
+          if (sender) await sender.replaceTrack(newTrack);
+          localStream?.getVideoTracks().forEach((t) => { t.stop(); localStream.removeTrack(t); });
+          localStream?.addTrack(newTrack);
+          facing = nextFacing;
+          const lv = uiEl?.querySelector(".pcall-local");
+          if (lv) lv.srcObject = localStream;
+          toast(nextFacing === "environment" ? "Rear camera" : "Front camera");
+        } catch {
+          toast("Other camera unavailable");
+        }
       };
       if (isVideo && localStream) uiEl.querySelector(".pcall-local").srcObject = localStream;
     }
@@ -139,11 +159,36 @@ window.PortalCall = (() => {
       timer = setInterval(tick, 1000);
     }
 
+    async function acquireMedia() {
+      if (!isVideo) {
+        return navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      }
+      // Try preferred camera first, then fall back to rear camera, then audio-only
+      const attempts = [
+        { mode: facing, opts: { audio: true, video: { facingMode: { ideal: facing } } }, note: "" },
+        { mode: "environment", opts: { audio: true, video: { facingMode: { exact: "environment" } } }, note: "Front camera unavailable — switched to rear camera." },
+        { mode: "any", opts: { audio: true, video: true }, note: "" },
+        { mode: "audio", opts: { audio: true, video: false }, note: "No camera available — continuing with voice only." },
+      ];
+      let lastErr;
+      for (const a of attempts) {
+        try {
+          const st = await navigator.mediaDevices.getUserMedia(a.opts);
+          if (a.mode === "environment" || a.mode === "user") facing = a.mode;
+          if (a.note) toast(a.note);
+          return st;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      throw lastErr || new Error("Microphone/camera unavailable");
+    }
+
     async function ensurePC() {
       const iceCfg = await opts.getICE().catch(() => ({ iceServers: [{ urls: "stun:stun.cloudflare.com:3478" }], turn: false }));
       const hasTurn = iceCfg?.turn === true;
       pc = new RTCPeerConnection({ iceServers: iceCfg.iceServers || [{ urls: "stun:stun.cloudflare.com:3478" }] });
-      localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: isVideo });
+      localStream = await acquireMedia();
       localStream.getTracks().forEach((t) => pc.addTrack(t, localStream));
       const lv = uiEl?.querySelector(".pcall-local");
       if (lv) lv.srcObject = localStream;
