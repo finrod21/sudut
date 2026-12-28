@@ -44,8 +44,10 @@ type Person struct {
 	CreatedAt      string `json:"created_at"`
 	UpdatedAt      string `json:"updated_at"`
 	// Computed fields
-	CatchupOverdue bool `json:"catchup_overdue"`
-	DaysSinceTalk  *int `json:"days_since_talk,omitempty"`
+	CatchupOverdue bool   `json:"catchup_overdue"`
+	DaysSinceTalk  *int   `json:"days_since_talk,omitempty"`
+	ChatRoomID     *int64 `json:"chat_room_id,omitempty"`
+	IsPeer         bool   `json:"is_peer,omitempty"`
 }
 
 type PersonContact struct {
@@ -222,12 +224,83 @@ func (s *Store) listPeople(query, relation string) ([]Person, error) {
 		}
 		out = append(out, p)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	s.attachPersonChatRooms(out)
+	return out, nil
+}
+
+func (s *Store) attachPersonChatRooms(people []Person) {
+	if len(people) == 0 {
+		return
+	}
+	peerRooms := map[int64]int64{}
+	if rows, err := s.db.Query(`SELECT person_id, room_id FROM peer_nodes WHERE person_id IS NOT NULL AND room_id IS NOT NULL AND status = 'active' ORDER BY id DESC`); err == nil {
+		for rows.Next() {
+			var pid, rid int64
+			if err := rows.Scan(&pid, &rid); err == nil {
+				if _, exists := peerRooms[pid]; !exists {
+					peerRooms[pid] = rid
+				}
+			}
+		}
+		rows.Close()
+	}
+	shareRooms := map[int64]int64{}
+	if rows, err := s.db.Query(`SELECT person_id, room_id FROM chat_shares WHERE person_id IS NOT NULL AND room_id IS NOT NULL ORDER BY id DESC`); err == nil {
+		for rows.Next() {
+			var pid, rid int64
+			if err := rows.Scan(&pid, &rid); err == nil {
+				if _, exists := shareRooms[pid]; !exists {
+					shareRooms[pid] = rid
+				}
+			}
+		}
+		rows.Close()
+	}
+	dmByName := map[string]int64{}
+	if rows, err := s.db.Query(`SELECT id, name FROM chat_rooms ORDER BY id DESC`); err == nil {
+		for rows.Next() {
+			var rid int64
+			var name string
+			if err := rows.Scan(&rid, &name); err == nil {
+				low := strings.ToLower(strings.TrimSpace(name))
+				if strings.HasPrefix(low, "dm:") {
+					key := strings.TrimSpace(strings.TrimPrefix(low, "dm:"))
+					if _, exists := dmByName[key]; !exists {
+						dmByName[key] = rid
+					}
+				}
+			}
+		}
+		rows.Close()
+	}
+	for i := range people {
+		pid := people[i].ID
+		if rid, ok := peerRooms[pid]; ok {
+			v := rid
+			people[i].ChatRoomID = &v
+			people[i].IsPeer = true
+		} else if rid, ok := shareRooms[pid]; ok {
+			v := rid
+			people[i].ChatRoomID = &v
+		} else if rid, ok := dmByName[strings.ToLower(strings.TrimSpace(people[i].Name))]; ok {
+			v := rid
+			people[i].ChatRoomID = &v
+		}
+	}
 }
 
 func (s *Store) getPerson(id int64) (Person, error) {
 	row := s.db.QueryRow(fmt.Sprintf(`SELECT %s FROM people WHERE id = ?`, personSelectCols), id)
-	return scanPerson(row)
+	p, err := scanPerson(row)
+	if err == nil {
+		slice := []Person{p}
+		s.attachPersonChatRooms(slice)
+		p = slice[0]
+	}
+	return p, err
 }
 
 func (s *Store) createPerson(p Person) (Person, error) {

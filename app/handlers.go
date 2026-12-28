@@ -305,7 +305,7 @@ func (srv *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// Limit reset scheduler (Antigravity weekly + 5-hour windows)
+// Limit reset scheduler (configurable AI provider weekly + rolling session windows)
 
 func (srv *Server) handleLimits(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
@@ -353,11 +353,13 @@ func (srv *Server) handleLimitFiveHour(w http.ResponseWriter, r *http.Request) {
 			st, err = srv.store.setFiveHourManual(startedAt, now)
 		} else if req.RemainingSeconds != nil {
 			rem := *req.RemainingSeconds
-			if rem <= 0 || rem > int64(limitFiveHourDuration/time.Second) {
-				writeErr(w, http.StatusBadRequest, "remaining_seconds must be between 1 and 18000")
+			winDur := srv.store.limitWindowDuration()
+			maxSec := int64(winDur / time.Second)
+			if rem <= 0 || rem > maxSec {
+				writeErr(w, http.StatusBadRequest, fmt.Sprintf("remaining_seconds must be between 1 and %d", maxSec))
 				return
 			}
-			startedAt := now.Add(-(limitFiveHourDuration - time.Duration(rem)*time.Second))
+			startedAt := now.Add(-(winDur - time.Duration(rem)*time.Second))
 			st, err = srv.store.setFiveHourManual(startedAt, now)
 		} else {
 			writeErr(w, http.StatusBadRequest, "started_at or remaining_seconds required for action=set")
@@ -394,6 +396,27 @@ func (srv *Server) handleLimitWeekly(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st, err := srv.store.setWeeklySchedule(req.Day, req.Time, time.Now())
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (srv *Server) handleLimitConfig(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPut {
+		writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	var req struct {
+		Provider    string `json:"provider"`
+		WindowHours int    `json:"window_hours"`
+	}
+	if err := decodeBody(w, r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	st, err := srv.store.setLimitConfig(req.Provider, req.WindowHours, time.Now())
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -636,6 +659,33 @@ func (srv *Server) handlePersonByID(w http.ResponseWriter, r *http.Request) {
 
 	if len(parts) == 2 {
 		switch parts[1] {
+		case "dm":
+			if r.Method != http.MethodPost {
+				writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+				return
+			}
+			p, err := srv.store.getPerson(id)
+			if errors.Is(err, sql.ErrNoRows) {
+				writeErr(w, http.StatusNotFound, "person not found")
+				return
+			}
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			if p.ChatRoomID != nil {
+				writeJSON(w, http.StatusOK, map[string]any{"room_id": *p.ChatRoomID, "is_peer": p.IsPeer, "created": false})
+				return
+			}
+			rm, err := srv.store.createChatRoom("DM: " + p.Name)
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			liveChat.publish(ChatEvent{Type: "room_created", RoomID: rm.ID})
+			writeJSON(w, http.StatusCreated, map[string]any{"room_id": rm.ID, "is_peer": false, "created": true})
+			return
+
 		case "interactions":
 			if r.Method == http.MethodPost {
 				var it Interaction
@@ -1980,6 +2030,7 @@ func (srv *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 			"clips": []Clip{}, "notes": []Note{}, "people": []Person{},
 			"tasks": []Task{}, "interactions": []Interaction{}, "gifts": []Gift{},
 			"money": []MoneyTx{}, "qr_codes": []QRItem{}, "bookmarks": []Bookmark{},
+			"files": []FileItem{},
 		})
 		return
 	}
@@ -2011,6 +2062,16 @@ func (srv *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	money, _ := srv.store.listMoneyTx("", "", "", "", q, 25)
 	qrs, _ := srv.store.listQRCodes("", "all", q, 25)
 	bms, _ := srv.store.listBookmarks("all", q, 25)
+	allFiles, _ := srv.store.listFiles("", 0)
+	matchedFiles := []FileItem{}
+	for _, f := range allFiles {
+		if strings.Contains(strings.ToLower(f.OrigName), ql) || strings.Contains(strings.ToLower(f.Notes), ql) {
+			matchedFiles = append(matchedFiles, f)
+			if len(matchedFiles) >= 20 {
+				break
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"clips":        clips,
 		"notes":        notes,
@@ -2021,6 +2082,7 @@ func (srv *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		"money":        money,
 		"qr_codes":     qrs,
 		"bookmarks":    bms,
+		"files":        matchedFiles,
 	})
 }
 
@@ -2039,6 +2101,7 @@ func (srv *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		allowed := map[string]bool{
 			"currency": true, "owner": true, "monthly_budget": true,
 			"chat_bg_file_id": true, "chat_bg_dim": true, "chat_bg_public": true,
+			"onboarding_done": true, "limit_provider": true, "limit_window_hours": true,
 		}
 		bgChanged := false
 		for k, v := range req {

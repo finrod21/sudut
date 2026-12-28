@@ -1,5 +1,5 @@
-const CACHE = "sudut-shell-v38";
-const SHELL = ["/", "/style.css", "/app.js", "/manifest.json", "/icon.svg"];
+const CACHE = "sudut-shell-v39";
+const SHELL = ["/", "/style.css", "/app.js", "/manifest.json", "/icon.svg", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)));
@@ -39,8 +39,8 @@ self.addEventListener("push", (e) => {
   e.waitUntil(
     self.registration.showNotification(data.title || "Sudut", {
       body: data.body || "",
-      icon: "/icon.svg",
-      badge: "/icon.svg",
+      icon: "/icon-192.png",
+      badge: "/icon-192.png",
       tag: "sudut-chat",
       renotify: true,
       data: { url: data.url || "/?tab=chat" },

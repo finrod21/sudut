@@ -23,6 +23,10 @@
     calMonth: new Date().toISOString().slice(0, 7),
     calSelected: todayISO(),
     bmStatus: "unread",
+    settingsTab: "general",
+    fileFilter: "all",
+    fileQuery: "",
+    pendingAutoCall: null,
     chatRoomId: 0,
     chatOnlyPinned: false,
     chatQuery: "",
@@ -346,16 +350,19 @@
     }
     if (tab !== "person-detail") state.activePersonId = null;
     document.body.classList.toggle("chat-active", tab === "chat");
-    $$("[data-tab]").forEach((b) => {
+    $$("[data-tab], [data-sheet-tab]").forEach((b) => {
       const target = tab === "person-detail" ? "people" : tab;
-      b.classList.toggle("active", b.dataset.tab === target);
+      const key = b.dataset.tab || b.dataset.sheetTab;
+      b.classList.toggle("active", key === target);
     });
+    const moreTabs = new Set(["calendar", "notes", "clips", "bookmarks", "files", "qr", "limits", "money", "debts", "settings"]);
+    $("#mobile-more-btn")?.classList.toggle("active", moreTabs.has(tab));
     const titles = {
-      home: "Today", calendar: "Calendar", limits: "Limits", people: "People", "person-detail": "Profile",
+      home: "Today", calendar: "Calendar", limits: "AI Limits", people: "People", "person-detail": "Profile",
       notes: "Journal", clips: "Clips", bookmarks: "Bookmarks", qr: "QR Saver", tasks: "Tasks",
-      money: "Money", debts: "Debts / IOUs", chat: "Relay Chat", files: "Files", settings: "Settings",
+      money: "Money", debts: "Debts / IOUs", chat: "Chat", files: "Files", settings: "Settings",
     };
-    $("#page-title").textContent = titles[tab] || "Portal";
+    $("#page-title").textContent = titles[tab] || "Sudut";
     if (tab === "home") renderHome();
     else if (tab === "calendar") renderCalendar();
     else if (tab === "limits") renderLimits();
@@ -451,7 +458,7 @@
   function fileRowHTML(f, withDelete = true) {
     const isImg = (f.mime_type || "").startsWith("image/");
     const thumb = isImg
-      ? `<img class="file-thumb" src="/api/files/${f.id}/raw" alt="${esc(f.orig_name)}" loading="lazy" />`
+      ? `<img class="file-thumb" src="/api/files/${f.id}/raw" alt="${esc(f.orig_name)}" loading="lazy" style="cursor:zoom-in" data-zoom-file="/api/files/${f.id}/raw" data-zoom-name="${esc(f.orig_name)}" />`
       : `<div class="file-thumb" style="display:grid;place-items:center;font-size:18px;color:var(--muted)">📄</div>`;
     return `
       <div class="card row file-card">
@@ -469,7 +476,15 @@
       </div>`;
   }
 
-  // LIMIT RESET SCHEDULER (Antigravity weekly + 5-hour windows)
+  // AI LIMIT RESET SCHEDULER (configurable provider + rolling window + weekly reset)
+  const AI_LIMIT_PRESETS = [
+    { name: "Claude", hours: 5 },
+    { name: "ChatGPT", hours: 3 },
+    { name: "Gemini", hours: 5 },
+    { name: "Cursor", hours: 24 },
+    { name: "GitHub Copilot", hours: 24 },
+    { name: "Perplexity", hours: 4 },
+  ];
   const DOW_SHORT = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   const DOW_LONG = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
@@ -515,6 +530,8 @@
 
   function limitsCardHTML(l) {
     if (!l) return "";
+    const provider = l.provider || "AI Quota";
+    const winH = Number(l.window_hours || 5);
     let weekly;
     if (l.weekly_configured) {
       weekly = `
@@ -537,21 +554,21 @@
     } else {
       five = `
         <div class="limit-big muted" style="font-size:18px">Idle</div>
-        <div class="small muted">Tap when you start a session or hit the 5h cap.</div>`;
+        <div class="small muted">Tap when you start a session or hit the ${winH}h cap.</div>`;
     }
     return `
       <div class="card">
-        <div class="section-head"><h3>⏳ Antigravity Reset Schedule</h3><button class="btn sm ghost" data-goto="limits">Manage →</button></div>
+        <div class="section-head"><h3>⏳ ${esc(provider)} Reset Schedule</h3><button class="btn sm ghost" data-goto="limits">Configure →</button></div>
         <div class="grid cols-2">
           <div class="limit-box">
             <div class="row-between"><span class="small muted">Weekly limit resets</span><span class="badge">weekly</span></div>
             ${weekly}
           </div>
           <div class="limit-box">
-            <div class="row-between"><span class="small muted">5-hour limit window</span><span class="badge ${l.five_hour_active ? "ok" : "low"}">${l.five_hour_active ? "active" : l.five_hour_expired ? "clear" : "idle"}</span></div>
+            <div class="row-between"><span class="small muted">${winH}-hour limit window</span><span class="badge ${l.five_hour_active ? "ok" : "low"}">${l.five_hour_active ? "active" : l.five_hour_expired ? "clear" : "idle"}</span></div>
             ${five}
             <div class="row" style="margin-top:4px">
-              <button class="btn sm primary" data-limit-start>${l.five_hour_active ? "↻ Restart 5h window" : "▶ Start 5h window"}</button>
+              <button class="btn sm primary" data-limit-start>${l.five_hour_active ? `↻ Restart ${winH}h window` : `▶ Start ${winH}h window`}</button>
               <button class="btn sm ghost" data-limit-manual>✎ Manual</button>
               ${l.five_hour_active || l.five_hour_expired ? `<button class="btn sm ghost" data-limit-clear>Clear</button>` : ""}
             </div>
@@ -561,8 +578,8 @@
   }
 
   function limitEventHTML(ev) {
-    const kindLabel = ev.kind === "weekly" ? "Weekly" : "5-hour";
-    const actionLabel = ev.action === "start" ? "window started" : ev.action === "manual" ? "window set manually" : ev.action === "clear" ? "window cleared" : ev.action === "schedule" ? "schedule updated" : ev.action;
+    const kindLabel = ev.kind === "weekly" ? "Weekly" : ev.kind === "config" ? "Config" : "Window";
+    const actionLabel = ev.action === "start" ? "window started" : ev.action === "manual" ? "window set manually" : ev.action === "clear" ? "window cleared" : ev.action === "schedule" ? "schedule updated" : ev.action === "config" ? "tracker updated" : ev.action;
     const resetLine = ev.reset_at
       ? `<div class="small muted">${ev.action === "schedule" ? "Next reset" : "Resets"}: ${esc(fmtWhen(ev.reset_at))}${ev.note ? ` · ${esc(ev.note)}` : ""}</div>`
       : ev.note ? `<div class="small muted">${esc(ev.note)}</div>` : "";
@@ -591,24 +608,25 @@
       l = await api("/api/limits");
     } catch (err) { toast(err.message); return; }
     state.limitsSkewMs = Date.parse(l.server_now) - Date.now();
-    const WINDOW_MS = 5 * 3600 * 1000;
+    const winH = Number(l.window_hours || 5);
+    const WINDOW_MS = winH * 3600 * 1000;
     const nowMs = () => Date.now() + (state.limitsSkewMs || 0);
     const initialStartMs = l.five_hour_active && l.five_hour_started_at ? Date.parse(l.five_hour_started_at) : nowMs();
 
-    openModal("Set 5h window manually", `
+    openModal(`Set ${winH}h window manually`, `
       <form id="f5-form" class="form-stack">
-        <div class="small muted">Forgot when your session started? Enter the start time <em>or</em> how much time is left — both stay in sync. The reset is always start + 5 hours.</div>
+        <div class="small muted">Forgot when your session started? Enter the start time <em>or</em> how much time is left — both stay in sync. The reset is always start + ${winH} hours.</div>
         <label>Window started at
           <input type="datetime-local" id="f5-start" step="1" value="${esc(toLocalInput(initialStartMs))}" />
         </label>
         <div class="form-row">
-          <label>Hours left <input type="number" id="f5-h" min="0" max="5" step="1" value="0" /></label>
+          <label>Hours left <input type="number" id="f5-h" min="0" max="${winH}" step="1" value="0" /></label>
           <label>Minutes left <input type="number" id="f5-m" min="0" max="59" step="1" value="0" /></label>
         </div>
         <div class="small muted" id="f5-preview"></div>
         <div class="modal-actions">
           <button type="button" class="btn ghost" id="f5-cancel">Cancel</button>
-          <button type="submit" class="btn primary">Save 5h anchor</button>
+          <button type="submit" class="btn primary">Save ${winH}h anchor</button>
         </div>
       </form>`, (root) => {
       const startEl = $("#f5-start", root);
@@ -625,8 +643,8 @@
 
       const setLeftInputs = (leftMs) => {
         const totalMin = Math.max(0, Math.ceil(leftMs / 60000));
-        const h = Math.min(5, Math.floor(totalMin / 60));
-        const m = totalMin >= 300 ? 0 : totalMin % 60;
+        const h = Math.min(winH, Math.floor(totalMin / 60));
+        const m = totalMin >= winH * 60 ? 0 : totalMin % 60;
         hEl.value = h;
         mEl.value = m;
       };
@@ -645,8 +663,8 @@
       const fromLeft = () => {
         const h = Number(hEl.value || 0);
         const m = Number(mEl.value || 0);
-        if (!Number.isFinite(h) || !Number.isFinite(m) || h < 0 || m < 0 || m > 59 || h > 5 || (h === 5 && m > 0)) {
-          paint(0, false, "Time left must be between 1 minute and 5 hours.");
+        if (!Number.isFinite(h) || !Number.isFinite(m) || h < 0 || m < 0 || m > 59 || h > winH || (h === winH && m > 0)) {
+          paint(0, false, `Time left must be between 1 minute and ${winH} hours.`);
           return;
         }
         const leftMs = (h * 60 + m) * 60000;
@@ -665,12 +683,12 @@
         e.preventDefault();
         const ms = parseLocalInput(startEl.value);
         if (isNaN(ms)) { toast("Invalid start time"); return; }
-        if (ms + WINDOW_MS <= nowMs()) { toast("That 5-hour window already ended"); return; }
+        if (ms + WINDOW_MS <= nowMs()) { toast(`That ${winH}-hour window already ended`); return; }
         if (ms > nowMs() + 60000) { toast("Start time can't be in the future"); return; }
         try {
           await api("/api/limits/five-hour", { method: "POST", body: { action: "set", started_at: new Date(ms).toISOString() } });
           closeModal();
-          toast("5h anchor saved");
+          toast(`${winH}h anchor saved`);
           if (onDone) onDone();
         } catch (err) { toast(err.message); }
       };
@@ -681,7 +699,7 @@
     $$("[data-limit-start]", root).forEach((b) => (b.onclick = async () => {
       try {
         await api("/api/limits/five-hour", { method: "POST", body: { action: "start" } });
-        toast("5-hour window started");
+        toast("Session window started");
         refresh();
       } catch (err) { toast(err.message); }
     }));
@@ -689,7 +707,7 @@
     $$("[data-limit-clear]", root).forEach((b) => (b.onclick = async () => {
       try {
         await api("/api/limits/five-hour", { method: "POST", body: { action: "clear" } });
-        toast("5-hour window cleared");
+        toast("Window cleared");
         refresh();
       } catch (err) { toast(err.message); }
     }));
@@ -715,7 +733,43 @@
     const moneyNet = Number(money.net || 0);
     const moneyDisplay = `${moneyNet >= 0 ? "+" : ""}${fmtMoney(moneyNet, money.currency || state.currency)}`;
 
+    const ownerSet = Boolean(data.settings?.owner && data.settings.owner !== "Me");
+    const hasPeople = Number(s.people || 0) > 0;
+    const hasActivity = ((data.clips || []).length > 0 || Number(s.tasks_open || 0) > 0);
+    const notifGranted = typeof Notification !== "undefined" && Notification.permission === "granted";
+    const onboardDoneCount = [ownerSet, hasPeople, hasActivity, notifGranted].filter(Boolean).length;
+    const showOnboard = data.settings?.onboarding_done !== "1" && onboardDoneCount < 4;
+    const onboardHTML = showOnboard ? `
+      <div class="card onboard-card">
+        <div class="section-head">
+          <div>
+            <h3 style="margin:0">Welcome to Sudut · Getting started (${onboardDoneCount}/4)</h3>
+            <div class="small muted">Quick checklist to make this corner yours.</div>
+          </div>
+          <button type="button" class="btn xs ghost" id="onboard-dismiss">Dismiss</button>
+        </div>
+        <div class="onboard-list">
+          <div class="onboard-step${ownerSet ? " done" : ""}">
+            <span class="onboard-step-info"><span class="onboard-check">${ownerSet ? "✓" : "1"}</span><span>Set your display name</span></span>
+            ${ownerSet ? "" : `<button type="button" class="btn xs primary" id="ob-name">Set</button>`}
+          </div>
+          <div class="onboard-step${hasPeople ? " done" : ""}">
+            <span class="onboard-step-info"><span class="onboard-check">${hasPeople ? "✓" : "2"}</span><span>Add a person or Invite QR</span></span>
+            ${hasPeople ? "" : `<button type="button" class="btn xs" id="ob-people">Open</button>`}
+          </div>
+          <div class="onboard-step${hasActivity ? " done" : ""}">
+            <span class="onboard-step-info"><span class="onboard-check">${hasActivity ? "✓" : "3"}</span><span>Save a first clip or task</span></span>
+            ${hasActivity ? "" : `<button type="button" class="btn xs" id="ob-clip">Focus</button>`}
+          </div>
+          <div class="onboard-step${notifGranted ? " done" : ""}">
+            <span class="onboard-step-info"><span class="onboard-check">${notifGranted ? "✓" : "4"}</span><span>Enable chat alerts</span></span>
+            ${notifGranted ? "" : `<button type="button" class="btn xs" id="ob-push">Setup</button>`}
+          </div>
+        </div>
+      </div>` : "";
+
     el.innerHTML = `
+      ${onboardHTML}
       <div class="card quick-box">
         <div class="section-head"><h3>Quick Clip / Paste Shelf</h3><span class="small muted">${esc(data.today)} · Journal streak: ${s.journal_streak ?? 0}d</span></div>
         <form id="quick-clip-form" class="quick-box">
@@ -838,6 +892,14 @@
     `;
 
     $$("[data-goto]", el).forEach((b) => (b.onclick = () => switchTab(b.dataset.goto)));
+    if ($("#onboard-dismiss")) $("#onboard-dismiss").onclick = async () => {
+      await api("/api/settings", { method: "PUT", body: { onboarding_done: "1" } }).catch(() => {});
+      renderHome();
+    };
+    if ($("#ob-name")) $("#ob-name").onclick = () => { state.settingsTab = "general"; switchTab("settings"); };
+    if ($("#ob-people")) $("#ob-people").onclick = () => switchTab("people");
+    if ($("#ob-clip")) $("#ob-clip").onclick = () => $("#qc-text")?.focus();
+    if ($("#ob-push")) $("#ob-push").onclick = () => { state.chatToolsOpen = true; switchTab("chat"); };
     $("#home-overdue-btn").onclick = () => { state.peopleRel = "overdue"; switchTab("people"); };
     if ($("#home-bills-btn")) $("#home-bills-btn").onclick = () => { state.moneyView = "subs"; switchTab("money"); };
     $$("[data-pay-bill]", el).forEach((b) => {
@@ -888,6 +950,8 @@
     el.innerHTML = `<div class="empty">Loading…</div>`;
     const l = await api("/api/limits");
     state.limitsSkewMs = Date.parse(l.server_now) - Date.now();
+    const provider = l.provider || "AI Quota";
+    const winH = Number(l.window_hours || 5);
     const selDay = l.weekly_configured ? l.weekly_day : 1;
     const selTime = l.weekly_configured ? l.weekly_time : "07:00";
     const dayOpts = DOW_LONG.map((name, i) => `<option value="${i + 1}" ${selDay === i + 1 ? "selected" : ""}>${name}</option>`).join("");
@@ -901,29 +965,44 @@
           <div class="small muted">Next reset: <strong>${esc(fmtWhen(l.weekly_reset_at))}</strong><br/>Previous reset: ${esc(fmtWhen(l.weekly_prev_reset_at))}</div>
         </div>`;
     } else {
-      weeklyStatus = `<div class="limit-box"><div class="small muted">No weekly schedule yet — pick the day and time your Antigravity weekly limit resets.</div></div>`;
+      weeklyStatus = `<div class="limit-box"><div class="small muted">No weekly schedule yet — pick the day and time your ${esc(provider)} weekly limit resets.</div></div>`;
     }
 
     let fiveStatus;
     if (l.five_hour_active) {
       fiveStatus = `
-        <div class="row-between"><span class="small muted">Time until 5-hour reset</span><span class="badge ok">active</span></div>
+        <div class="row-between"><span class="small muted">Time until ${winH}-hour reset</span><span class="badge ok">active</span></div>
         <div class="limit-big ok" data-until="${esc(l.five_hour_reset_at)}" data-until-fmt="hms" data-until-done="Window clear" data-auto-refresh="1">…</div>
         <div class="small muted">Started: <strong>${esc(fmtWhen(l.five_hour_started_at))}</strong><br/>Resets: <strong>${esc(fmtWhen(l.five_hour_reset_at))}</strong></div>`;
     } else if (l.five_hour_expired) {
       fiveStatus = `
-        <div class="row-between"><span class="small muted">5-hour window</span><span class="badge ok">clear</span></div>
+        <div class="row-between"><span class="small muted">${winH}-hour window</span><span class="badge ok">clear</span></div>
         <div class="limit-big ok">Ready</div>
         <div class="small muted">Last window ended: ${esc(fmtWhen(l.five_hour_reset_at))}</div>`;
     } else {
       fiveStatus = `
-        <div class="row-between"><span class="small muted">5-hour window</span><span class="badge low">idle</span></div>
+        <div class="row-between"><span class="small muted">${winH}-hour window</span><span class="badge low">idle</span></div>
         <div class="limit-big muted" style="font-size:18px">Not started</div>
-        <div class="small muted">Tap the button when you start a session or hit the 5-hour cap; the reset is 5 hours later.</div>`;
+        <div class="small muted">Tap the button when you start a session or hit the ${winH}-hour cap; the reset is ${winH} hours later.</div>`;
     }
 
     const events = l.events || [];
     el.innerHTML = `
+      <div class="card form-stack">
+        <div class="section-head"><h3 style="margin:0">AI Provider &amp; Window</h3><span class="badge">${esc(provider)} · ${winH}h</span></div>
+        <div class="limit-presets">
+          ${AI_LIMIT_PRESETS.map((pr) => `<button type="button" class="pill${provider === pr.name && winH === pr.hours ? " active" : ""}" data-preset-name="${esc(pr.name)}" data-preset-hrs="${pr.hours}">${esc(pr.name)} (${pr.hours}h)</button>`).join("")}
+        </div>
+        <form id="limit-cfg-form" class="quick-row">
+          <input name="provider" id="lim-provider-in" value="${esc(provider)}" maxlength="40" placeholder="Custom AI name (e.g. Claude Pro)" required />
+          <label class="row small muted" style="gap:6px;flex-wrap:nowrap">Window
+            <input name="window_hours" id="lim-hours-in" type="number" min="1" max="72" value="${winH}" style="width:74px" required />
+            hrs
+          </label>
+          <button class="btn primary sm" type="submit">Save Tracker</button>
+        </form>
+      </div>
+
       <div class="grid cols-2">
         <div class="card form-stack">
           <h3>⏳ Weekly limit schedule</h3>
@@ -941,14 +1020,14 @@
         </div>
 
         <div class="card form-stack">
-          <h3>⚡ 5-hour limit window</h3>
+          <h3>⚡ ${winH}-hour limit window</h3>
           <div class="limit-box">${fiveStatus}</div>
           <div class="row">
-            <button class="btn primary sm" data-limit-start>${l.five_hour_active ? "↻ Restart 5h window now" : "▶ Start 5h window now"}</button>
+            <button class="btn primary sm" data-limit-start>${l.five_hour_active ? `↻ Restart ${winH}h window now` : `▶ Start ${winH}h window now`}</button>
             <button class="btn ghost sm" data-limit-manual>✎ Set started / time left</button>
             <button class="btn ghost sm" data-limit-clear>Clear window</button>
           </div>
-          <div class="small muted">This is a reset scheduler, not quota tracking: it only counts down from the anchor you set. Forgot the start? Set it manually from the start time or the time left.</div>
+          <div class="small muted">Manual reset timer for any AI subscription — it counts down from the anchor you set (no live API key or scraping needed).</div>
         </div>
       </div>
 
@@ -958,6 +1037,21 @@
       </div>
     `;
 
+    $$("[data-preset-name]", el).forEach((b) => (b.onclick = async () => {
+      try {
+        await api("/api/limits/config", { method: "PUT", body: { provider: b.dataset.presetName, window_hours: Number(b.dataset.presetHrs) } });
+        toast(`Switched tracker to ${b.dataset.presetName} (${b.dataset.presetHrs}h)`);
+        renderLimits();
+      } catch (err) { toast(err.message); }
+    }));
+    $("#limit-cfg-form").onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        await api("/api/limits/config", { method: "PUT", body: { provider: $("#lim-provider-in").value.trim(), window_hours: Number($("#lim-hours-in").value) } });
+        toast("AI limit tracker saved");
+        renderLimits();
+      } catch (err) { toast(err.message); }
+    };
     $("#weekly-form").onsubmit = async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
@@ -1936,6 +2030,37 @@
   }
 
   // PEOPLE LIST
+  function contactLinkHTML(val, label = "") {
+    const raw = String(val || "").trim();
+    if (!raw) return "";
+    const low = String(label || "").toLowerCase();
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw)) {
+      return `<a class="contact-link" href="mailto:${esc(raw)}">${esc(raw)}</a>`;
+    }
+    const digits = raw.replace(/[^\d+]/g, "");
+    if (digits.replace(/\+/g, "").length >= 7 && (low.includes("wa") || low.includes("whatsapp"))) {
+      const wa = digits.replace(/^\+/, "").replace(/^0/, "62");
+      return `<a class="contact-link" href="https://wa.me/${esc(wa)}" target="_blank" rel="noopener noreferrer">${esc(raw)} ↗</a>`;
+    }
+    if (digits.replace(/\+/g, "").length >= 7 && /^[+\d\s\-()]+$/.test(raw)) {
+      return `<a class="contact-link" href="tel:${esc(digits)}">${esc(raw)}</a>`;
+    }
+    const href = safeHref(raw);
+    if (href) return `<a class="contact-link" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(raw)} ↗</a>`;
+    return esc(raw);
+  }
+
+  async function openPersonChat(personId, autoCallMode = null) {
+    try {
+      const res = await api(`/api/people/${personId}/dm`, { method: "POST" });
+      state.chatRoomId = res.room_id;
+      state.pendingAutoCall = autoCallMode;
+      switchTab("chat");
+    } catch (err) {
+      toast(err.message || "Couldn't open chat");
+    }
+  }
+
   async function renderPeople(query = "") {
     const el = $("#content");
     const params = new URLSearchParams();
@@ -1961,19 +2086,26 @@
                 ${avatarHTML(p)}
                 <div class="person-meta">
                   <div class="row-between">
-                    <p class="card-title">${p.pinned ? "★ " : ""}${esc(p.name)}${p.nickname ? ` <span class="muted small">(${esc(p.nickname)})</span>` : ""}</p>
+                    <p class="card-title">${p.pinned ? "★ " : ""}${esc(p.name)}${p.nickname ? ` <span class="muted small">(${esc(p.nickname)})</span>` : ""}${p.is_peer ? ` <span title="Peered Sudut node">🌐</span>` : ""}</p>
                     ${p.catchup_overdue ? `<span class="badge warn">Catch up</span>` : p.last_talked ? `<span class="badge ok">${esc(p.last_talked)}</span>` : ""}
                   </div>
                   <div class="small muted">${esc(p.relation)}${p.company || p.role ? ` · ${esc([p.role, p.company].filter(Boolean).join(" @ "))}` : ""}${p.location ? ` · ${esc(p.location)}` : ""}</div>
                   ${p.birthday ? `<div class="small muted">🎂 ${esc(p.birthday)}</div>` : ""}
                   <div>${renderTags(p.tags)}</div>
+                  <div class="person-actions">
+                    <button type="button" class="btn xs${p.chat_room_id ? " ok" : ""}" data-person-chat="${p.id}" title="${p.chat_room_id ? "Open chat" : "Start DM room"}">💬 ${p.chat_room_id ? "Chat" : "DM"}</button>
+                    <button type="button" class="btn xs" data-person-call="${p.id}" title="Voice call">📞</button>
+                    <button type="button" class="btn xs" data-person-video="${p.id}" title="Video call">📹</button>
+                  </div>
                 </div>
               </div>`).join("")
-          : `<div class="card empty">No people here yet. You can also import a phone <code>.vcf</code> file in Settings!</div>`}
+          : `<div class="card empty">No people here yet.<div style="margin-top:10px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap"><button type="button" class="btn sm primary" id="empty-add-person">+ Add first person</button><button type="button" class="btn sm" id="empty-import-vcf">Import .vcf contacts</button></div></div>`}
       </div>
     `;
     $$("[data-rel]", el).forEach((b) => (b.onclick = () => { state.peopleRel = b.dataset.rel; renderPeople($("#people-search").value); }));
     $("#new-person-btn").onclick = () => openPersonModal(null, () => renderPeople($("#people-search").value));
+    if ($("#empty-add-person")) $("#empty-add-person").onclick = () => openPersonModal(null, () => renderPeople(""));
+    if ($("#empty-import-vcf")) $("#empty-import-vcf").onclick = () => { state.settingsTab = "general"; switchTab("settings"); };
     $("#people-card-btn").onclick = () => openCardShareModal();
     $("#people-peers-btn").onclick = () => openPeersModal();
     $("#people-invite-qr-btn").onclick = () => openFriendInviteModal();
@@ -1981,6 +2113,9 @@
       clearTimeout(state.searchTimer);
       state.searchTimer = setTimeout(() => renderPeople(e.target.value), 180);
     };
+    $$("[data-person-chat]", el).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); openPersonChat(Number(b.dataset.personChat), null); }));
+    $$("[data-person-call]", el).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); openPersonChat(Number(b.dataset.personCall), "voice"); }));
+    $$("[data-person-video]", el).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); openPersonChat(Number(b.dataset.personVideo), "video"); }));
     $$("[data-open-person]", el).forEach((card) => {
       card.onclick = () => {
         state.personTab = "timeline";
@@ -2082,10 +2217,10 @@
         <div class="grid cols-2">
           <div class="card">
             <div class="section-head"><h3>Contact Channels</h3><button class="btn sm primary" id="pt-add-contact">+ Contact</button></div>
-            ${p.contact ? `<div class="row-between" style="padding:5px 0;border-bottom:1px solid var(--border)"><div><span class="badge">primary</span> ${esc(p.contact)}</div><button class="btn xs ghost" data-copy-val="${esc(p.contact)}">Copy</button></div>` : ""}
+            ${p.contact ? `<div class="row-between" style="padding:5px 0;border-bottom:1px solid var(--border)"><div><span class="badge">primary</span> ${contactLinkHTML(p.contact)}</div><button class="btn xs ghost" data-copy-val="${esc(p.contact)}">Copy</button></div>` : ""}
             ${data.contacts.map((c) => `
               <div class="row-between" style="padding:5px 0;border-bottom:1px solid var(--border)">
-                <div><span class="badge">${esc(c.label)}</span> ${esc(c.value)}</div>
+                <div><span class="badge">${esc(c.label)}</span> ${contactLinkHTML(c.value, c.label)}</div>
                 <div class="card-actions">
                   <button class="btn xs ghost" data-copy-val="${esc(c.value)}">Copy</button>
                   <button class="btn xs danger" data-del-contact="${c.id}">✕</button>
@@ -2137,6 +2272,11 @@
             </div>
             <div>${renderTags(p.tags)}</div>
           </div>
+          <div class="person-hero-actions">
+            <button type="button" class="btn sm primary" id="p-chat-btn">💬 ${p.chat_room_id ? "Chat" : "Start DM"}</button>
+            <button type="button" class="btn sm" id="p-call-btn" title="Voice call">📞 Call</button>
+            <button type="button" class="btn sm" id="p-video-btn" title="Video call">📹 Video</button>
+          </div>
         </div>
 
         ${p.how_met || p.likes || p.dislikes || p.allergies ? `
@@ -2165,6 +2305,9 @@
     `;
 
     $("#back-people").onclick = () => switchTab("people");
+    $("#p-chat-btn").onclick = () => openPersonChat(id, null);
+    $("#p-call-btn").onclick = () => openPersonChat(id, "voice");
+    $("#p-video-btn").onclick = () => openPersonChat(id, "video");
     $("#p-edit-btn").onclick = () => openPersonModal(p, () => renderPersonPage(id));
     $("#p-avatar-btn").onclick = () => $("#p-avatar-input").click();
     $("#p-avatar-input").onchange = async (e) => {
@@ -3441,6 +3584,11 @@
     };
     $("#chat-call-btn").onclick = () => getCallUI()?.startCall(false);
     $("#chat-vid-btn").onclick = () => getCallUI()?.startCall(true);
+    if (state.pendingAutoCall) {
+      const mode = state.pendingAutoCall;
+      state.pendingAutoCall = null;
+      setTimeout(() => getCallUI()?.startCall(mode === "video"), 250);
+    }
     $("#chat-gallery-btn").onclick = async () => {
       const items = await api(`/api/chat/rooms/${state.chatRoomId}/media`).catch(() => []);
       openModal(`Media Gallery (#${activeRoom?.name || "Room"})`, `
@@ -3647,14 +3795,30 @@
         renderChat();
       }
     }));
-    const promptAddRoom = async () => {
-      const name = prompt("New room name (e.g. Links, Media, A15-PC):");
-      if (!name || !name.trim()) return;
-      try {
-        const rm = await api("/api/chat/rooms", { method: "POST", body: { name: name.trim() } });
-        state.chatRoomId = rm.id;
-        renderChat();
-      } catch (err) { toast(err.message); }
+    const promptAddRoom = () => {
+      openModal("New Room", `
+        <form id="new-room-form" class="form-stack">
+          <label>Room name
+            <input name="name" placeholder="e.g. Reports, Family, Work" maxlength="48" required autofocus />
+          </label>
+          <div class="modal-actions">
+            <button type="button" class="btn ghost" id="nr-cancel">Cancel</button>
+            <button type="submit" class="btn primary">Create Room</button>
+          </div>
+        </form>`, (root) => {
+        $("#nr-cancel", root).onclick = closeModal;
+        $("#new-room-form", root).onsubmit = async (e) => {
+          e.preventDefault();
+          const name = String(new FormData(e.target).get("name") || "").trim();
+          if (!name) return;
+          try {
+            const rm = await api("/api/chat/rooms", { method: "POST", body: { name } });
+            closeModal();
+            state.chatRoomId = rm.id;
+            renderChat();
+          } catch (err) { toast(err.message); }
+        };
+      });
     };
     $("#chat-add-room").onclick = promptAddRoom;
     if ($("#chat-add-room-desk")) $("#chat-add-room-desk").onclick = promptAddRoom;
@@ -4317,6 +4481,14 @@
     }));
   }
 
+  function openFileLightbox(url, name) {
+    const ov = document.createElement("div");
+    ov.className = "file-preview-ov";
+    ov.innerHTML = `<img src="${esc(url)}" alt="${esc(name || "Preview")}" />`;
+    ov.onclick = () => ov.remove();
+    document.body.appendChild(ov);
+  }
+
   async function renderFiles() {
     const el = $("#content");
     const [items, health] = await Promise.all([api("/api/files"), api("/api/health")]);
@@ -4326,23 +4498,49 @@
       ? Math.min(health.max_upload_mb || 200, Math.max(1, Math.floor(Number(health.storage_limit_bytes) / (1024 * 1024))))
       : (health.max_upload_mb || 200);
     const streamNote = hasQuota || !health.hdd?.path
-      ? "Streamed straight to storage · Zero RAM buffering"
-      : `Streamed straight to disk (${esc(health.hdd.path)}/uploads/) · Zero RAM buffering`;
+      ? "Direct upload to private storage"
+      : `Saved to ${esc(health.hdd.path)}/uploads/`;
+
+    const kindOf = (f) => {
+      const m = (f.mime_type || "").toLowerCase();
+      if (m.startsWith("image/")) return "image";
+      if (m.startsWith("video/")) return "video";
+      if (m.startsWith("audio/")) return "audio";
+      return "doc";
+    };
+    const q = (state.fileQuery || "").trim().toLowerCase();
+    const filt = state.fileFilter || "all";
+    const shown = items.filter((f) => {
+      if (filt !== "all" && kindOf(f) !== filt) return false;
+      if (q && !String(f.orig_name || "").toLowerCase().includes(q) && !String(f.notes || "").toLowerCase().includes(q)) return false;
+      return true;
+    });
+
     el.innerHTML = `
       ${hddBarHTML(health.hdd, hasQuota ? "Workspace Storage" : "Persistent Storage")}
       <div class="toolbar">
-        <span class="small muted">Private uploads · public share links capped at 20 MB</span>
+        <input id="files-search" type="search" placeholder="Filter files by name or notes…" value="${esc(state.fileQuery || "")}" />
         <button id="files-dropbox-btn" class="btn">📥 Drop Box</button>
+      </div>
+      <div class="pills">
+        ${[["all", `All (${items.length})`], ["image", "Images"], ["doc", "Docs"], ["audio", "Audio"], ["video", "Video"]].map(([k, lbl]) => `<button type="button" class="pill${filt === k ? " active" : ""}" data-ff="${k}">${esc(lbl)}</button>`).join("")}
       </div>
       <div class="dropzone" id="main-dropzone">
         <strong>Drop a file or photo here</strong> — or tap to pick (max ${maxMB} MB)<br />
-        <span class="small muted">${streamNote}</span>
+        <span class="small muted">${streamNote} · public share links capped at 20 MB</span>
         <input type="file" id="main-file-input" class="hidden" />
       </div>
-      <div class="grid">${items.length ? items.map((f) => fileRowHTML(f)).join("") : `<div class="card empty">No files dropped yet.</div>`}</div>
+      <div class="grid">${shown.length ? shown.map((f) => fileRowHTML(f)).join("") : `<div class="card empty">${items.length ? "No files match this filter." : "No files uploaded yet."}</div>`}</div>
     `;
     bindUploadDropzone($("#main-dropzone"), $("#main-file-input"), "inbox", 0, renderFiles);
     $("#files-dropbox-btn").onclick = () => openDropBoxModal();
+    $("#files-search").oninput = (e) => {
+      state.fileQuery = e.target.value;
+      clearTimeout(state.searchTimer);
+      state.searchTimer = setTimeout(renderFiles, 160);
+    };
+    $$("[data-ff]", el).forEach((b) => (b.onclick = () => { state.fileFilter = b.dataset.ff; renderFiles(); }));
+    $$("[data-zoom-file]", el).forEach((img) => (img.onclick = () => openFileLightbox(img.dataset.zoomFile, img.dataset.zoomName)));
     $$("[data-share-file]", el).forEach((b) => (b.onclick = () => {
       const f = fileMap.get(Number(b.dataset.shareFile));
       if (f) openFileShareModal(f);
@@ -4364,20 +4562,52 @@
     state.currency = settings.currency || "IDR";
     const sys = health.system || {};
     const hostRamPct = sys.mem_total_kb ? (((sys.mem_total_kb - sys.mem_avail_kb) / sys.mem_total_kb) * 100).toFixed(0) : null;
-    el.innerHTML = `
-      <div class="grid cols-2">
-        <div class="card form-stack">
-          <h3>Preferences</h3>
-          <form id="pref-form" class="form-stack">
-            <label>Owner Name <input name="owner" value="${esc(settings.owner || "Me")}" /></label>
-            <div class="form-row">
-              <label>Default Currency <input name="currency" value="${esc(settings.currency || "IDR")}" /></label>
-              <label>Monthly Budget (0 = off) <input type="number" step="any" min="0" name="monthly_budget" value="${esc(settings.monthly_budget || "0")}" /></label>
-            </div>
-            <button type="submit" class="btn primary sm">Save Preferences</button>
-          </form>
-        </div>
+    const hasQuota = Number(health.storage_limit_bytes || 0) > 0;
+    const showHost = !hasQuota || Boolean(sys.kernel || sys.mem_total_kb || (sys.services || []).length);
+    const showRclone = Boolean(rc.installed || !hasQuota);
+    const st = state.settingsTab || "general";
 
+    let body = "";
+    if (st === "general") {
+      body = `
+        <div class="grid cols-2">
+          <div class="card form-stack">
+            <h3>Profile &amp; Preferences</h3>
+            <form id="pref-form" class="form-stack">
+              <label>Display Name <input name="owner" value="${esc(settings.owner || "Me")}" /></label>
+              <div class="form-row">
+                <label>Default Currency <input name="currency" value="${esc(settings.currency || "IDR")}" /></label>
+                <label>Monthly Budget (0 = off) <input type="number" step="any" min="0" name="monthly_budget" value="${esc(settings.monthly_budget || "0")}" /></label>
+              </div>
+              <button type="submit" class="btn primary sm">Save Preferences</button>
+            </form>
+          </div>
+          <div class="card form-stack">
+            <h3>Daily Habits</h3>
+            <form id="habit-add-form" class="quick-row">
+              <input name="icon" placeholder="🔥" style="max-width:58px" />
+              <input name="name" placeholder="New habit…" required />
+              <button type="submit" class="btn primary sm">Add</button>
+            </form>
+            <div class="grid" style="gap:6px">
+              ${habits.map((h) => `
+                <div class="row-between" style="padding:5px 8px;background:var(--surface-2);border-radius:8px">
+                  <span>${esc(h.icon)} ${esc(h.name)} <span class="small muted">(streak ${h.streak}d)</span></span>
+                  <button class="btn xs danger" data-del-habit="${h.id}">✕</button>
+                </div>`).join("") || `<div class="small muted">No habits yet.</div>`}
+            </div>
+          </div>
+        </div>
+        <div class="card form-stack">
+          <h3>Import Contacts (vCard <code>.vcf</code>)</h3>
+          <p class="small muted" style="margin:0">Export contacts from Android or iPhone as a <code>.vcf</code> file and import them straight into People.</p>
+          <div class="row">
+            <input type="file" id="vcf-input" accept=".vcf,text/vcard" style="flex:1" />
+            <button id="vcf-btn" class="btn primary sm">Import Contacts</button>
+          </div>
+        </div>`;
+    } else if (st === "security") {
+      body = `
         <div class="card form-stack">
           <h3>Change Password</h3>
           <form id="pw-form" class="form-stack">
@@ -4385,143 +4615,133 @@
             <input type="password" name="new_password" placeholder="New password (min 6 chars)" minlength="6" required />
             <button type="submit" class="btn primary sm">Update Password</button>
           </form>
-          <div class="small muted">Stored as bcrypt hash in SQLite; logs out other sessions.</div>
+          <div class="small muted">Updating your password signs out other active sessions.</div>
         </div>
-      </div>
-
-      <div class="card form-stack">
-        <h3>API Tokens (VPS / Scripts)</h3>
-        <p class="small muted" style="margin:0">Optional Bearer tokens for pushing clips, notes, money entries, or files from another VPS/cron script. Stored hashed (SHA-256) and cannot change passwords or manage tokens.</p>
-        ${newTokenInfo ? `
-          <div class="token-once">
-            <div class="row-between"><strong class="small">Save this token now (shown once):</strong><button class="btn xs primary" id="copy-new-tok">Copy Token</button></div>
-            <code class="small mono" style="word-break:break-all">${esc(newTokenInfo.token)}</code>
-            <code class="small mono muted" style="word-break:break-all">curl -H "Authorization: Bearer ${esc(newTokenInfo.token)}" ${esc(location.origin)}/api/health</code>
-          </div>` : ""}
-        <form id="tok-form" class="quick-row">
-          <input name="name" placeholder="Token label (e.g. vps-backup, termux)" required />
-          <button type="submit" class="btn primary sm">Create Token</button>
-        </form>
-        <div class="grid" style="gap:6px">
-          ${tokens.length
-            ? tokens.map((t) => `
-                <div class="row-between" style="padding:6px 8px;background:var(--surface-2);border-radius:8px">
-                  <span class="small"><strong>${esc(t.name)}</strong> <code class="mono muted">${esc(t.prefix)}…</code> ${t.last_used ? `· used ${esc(t.last_used.slice(0, 16).replace("T", " "))}` : "· never used"}</span>
-                  <button class="btn xs danger" data-del-tok="${t.id}">Revoke</button>
-                </div>`).join("")
-            : `<div class="small muted">No API tokens created.</div>`}
-        </div>
-      </div>
-
-      <div class="grid cols-2">
         <div class="card form-stack">
-          <h3>Daily Habits</h3>
-          <form id="habit-add-form" class="quick-row">
-            <input name="icon" placeholder="🔥" style="max-width:58px" />
-            <input name="name" placeholder="New habit…" required />
-            <button type="submit" class="btn primary sm">Add</button>
+          <h3>Apps &amp; Bot Tokens</h3>
+          <p class="small muted" style="margin:0">Create tokens for scripts, monitoring bots, or AI agents to post updates, send urgent wake-up alerts, or save notes securely.</p>
+          ${newTokenInfo ? `
+            <div class="token-once">
+              <div class="row-between"><strong class="small">Save this token now (shown once):</strong><button class="btn xs primary" id="copy-new-tok">Copy Token</button></div>
+              <code class="small mono" style="word-break:break-all">${esc(newTokenInfo.token)}</code>
+              <code class="small mono muted" style="word-break:break-all">curl -H "Authorization: Bearer ${esc(newTokenInfo.token)}" ${esc(location.origin)}/api/health</code>
+            </div>` : ""}
+          <form id="tok-form" class="quick-row">
+            <input name="name" placeholder="Token label (e.g. monitor-bot, daily-agent)" required />
+            <button type="submit" class="btn primary sm">Create Token</button>
           </form>
           <div class="grid" style="gap:6px">
-            ${habits.map((h) => `
-              <div class="row-between" style="padding:5px 8px;background:var(--surface-2);border-radius:8px">
-                <span>${esc(h.icon)} ${esc(h.name)} <span class="small muted">(streak ${h.streak}d)</span></span>
-                <button class="btn xs danger" data-del-habit="${h.id}">✕</button>
-              </div>`).join("")}
-          </div>
-        </div>
-
-        <div class="card form-stack">
-          <h3>Import Contacts (vCard <code>.vcf</code>)</h3>
-          <p class="small muted" style="margin:0">Export contacts from Android/iOS as <code>.vcf</code> and import straight into People.</p>
-          <input type="file" id="vcf-input" accept=".vcf,text/vcard" />
-          <button id="vcf-btn" class="btn primary sm">Import vCard</button>
-        </div>
-      </div>
-
-      ${exitVpn.installed ? `
-      <div class="card form-stack">
-        <div class="row-between">
-          <h3 style="margin:0">Exit Node VPN</h3>
-          <span class="svc-pill"><span class="svc-dot up"></span>${exitVpn.mode === "wg" ? "WireGuard" : exitVpn.mode === "vless" ? "VLESS" : "Direct ISP"}</span>
-        </div>
-        <div class="small muted">
-          Optional host <code>exit-mode</code> switcher.
-          WG handshake: <strong>${exitVpn.wg_handshake_age >= 0 ? `${exitVpn.wg_handshake_age}s ago` : "—"}</strong> ·
-          Xray: <strong>${exitVpn.xray_running ? "running" : "stopped"}</strong>
-          ${exitVpn.exit_ip ? ` · Exit IP: <code class="mono">${esc(exitVpn.exit_ip)}</code>` : ""}
-        </div>
-        <div class="row" style="gap:8px;flex-wrap:wrap">
-          <button type="button" class="btn sm ${exitVpn.mode === "wg" ? "primary" : ""}" data-exit-mode="wg">WireGuard</button>
-          <button type="button" class="btn sm ${exitVpn.mode === "vless" ? "primary" : ""}" data-exit-mode="vless">VLESS</button>
-          <button type="button" class="btn sm ${exitVpn.mode === "off" ? "primary" : ""}" data-exit-mode="off">Direct ISP</button>
-          <button type="button" class="btn sm" id="exit-probe-btn">Check Exit IP</button>
-        </div>
-        <div class="small muted" id="exit-ip-result"></div>
-      </div>` : ""}
-
-      ${(() => {
-        const hasQuota = Number(health.storage_limit_bytes || 0) > 0;
-        const showHost = !hasQuota || Boolean(sys.kernel || sys.mem_total_kb || (sys.services || []).length);
-        const showRclone = Boolean(rc.installed || !hasQuota);
-        return `
-      ${hddBarHTML(health.hdd, hasQuota ? "Workspace Storage" : "Persistent Storage")}
-
-      <div class="grid cols-2">
-        <div class="card form-stack">
-          <h3>${hasQuota ? "Workspace Status" : "Server Health"}</h3>
-          <div class="fact-grid">
-            <div class="fact-box"><div class="k">Sudut Version</div><div>v${esc(health.version)}</div></div>
-            ${showHost ? `
-            <div class="fact-box"><div class="k">App RAM (RSS)</div><div>${(health.rss_kb / 1024).toFixed(1)} MB</div></div>
-            <div class="fact-box"><div class="k">Host RAM Avail</div><div>${sys.mem_avail_kb ? `${(sys.mem_avail_kb / 1024).toFixed(0)} / ${(sys.mem_total_kb / 1024).toFixed(0)} MB${hostRamPct ? ` (${hostRamPct}% used)` : ""}` : "—"}</div></div>
-            <div class="fact-box"><div class="k">CPU Temp</div><div>${sys.cpu_temp_c != null ? `${sys.cpu_temp_c.toFixed(1)} °C` : "—"}</div></div>
-            <div class="fact-box"><div class="k">Load Avg</div><div class="mono">${esc(sys.load_avg || "—")}</div></div>
-            <div class="fact-box"><div class="k">Sys Uptime</div><div>${fmtUptime(sys.sys_uptime_sec || health.uptime_sec)}</div></div>
-            <div class="fact-box"><div class="k">SQLite DB</div><div>${fmtBytes(health.db_bytes)}</div></div>
-            <div class="fact-box"><div class="k">Uploads / Backups</div><div>${fmtBytes(health.uploads_bytes)} / ${fmtBytes(health.backups_bytes)}</div></div>
-            <div class="fact-box"><div class="k">Kernel / Arch</div><div class="small mono">${esc((sys.kernel || "").split("-")[0] || "—")} / ${esc(sys.arch || "—")}</div></div>` : `
-            <div class="fact-box"><div class="k">Uptime</div><div>${fmtUptime(health.uptime_sec)}</div></div>
-            <div class="fact-box"><div class="k">Database</div><div>${fmtBytes(health.db_bytes)}</div></div>
-            <div class="fact-box"><div class="k">Uploads</div><div>${fmtBytes(health.uploads_bytes)}</div></div>
-            <div class="fact-box"><div class="k">Backups</div><div>${fmtBytes(health.backups_bytes)}</div></div>`}
-          </div>
-          ${showHost && (sys.services || []).length ? `<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:4px">${sys.services.map((s) => `<span class="svc-pill"><span class="svc-dot${s.running ? " up" : ""}"></span>${esc(s.name)}</span>`).join("")}</div>` : ""}
-          ${showHost ? ((sys.storage_alerts || []).length
-            ? `<div class="alert-box"><strong>⚠ Storage Alert:</strong><br/>${sys.storage_alerts.map((a) => esc(a)).join("<br/>")}</div>`
-            : `<div class="ok-box">✓ Storage clean (mount rw, no recent I/O errors)</div>`) : ""}
-        </div>
-
-        <div class="card form-stack">
-          <div class="row-between"><h3>SQLite Backups</h3><div class="row"><button id="backup-now-btn" class="btn sm primary">Backup Now</button><a class="btn sm" href="/api/export">↓ JSON Export</a></div></div>
-          <div class="grid" style="gap:6px">
-            ${(health.backups || []).length
-              ? health.backups.map((b) => `
-                  <div class="row-between" style="padding:5px 8px;background:var(--surface-2);border-radius:8px">
-                    <span class="small mono">${esc(b.name)} (${fmtBytes(b.size_bytes)})</span>
-                    <a class="btn xs" href="/api/backups/${encodeURIComponent(b.name)}">↓</a>
+            ${tokens.length
+              ? tokens.map((t) => `
+                  <div class="row-between" style="padding:6px 8px;background:var(--surface-2);border-radius:8px">
+                    <span class="small"><strong>${esc(t.name)}</strong> <code class="mono muted">${esc(t.prefix)}…</code> ${t.last_used ? `· used ${esc(t.last_used.slice(0, 16).replace("T", " "))}` : "· never used"}</span>
+                    <button class="btn xs danger" data-del-tok="${t.id}">Revoke</button>
                   </div>`).join("")
-              : `<div class="small muted">No backups yet.</div>`}
+              : `<div class="small muted">No tokens created yet.</div>`}
           </div>
-          ${showRclone ? `
-          <hr style="border:none;border-top:1px solid var(--border);margin:4px 0" />
-          <h3 style="margin:0">Remote Backup Sync (rclone)</h3>
-          <div class="small muted">${rc.installed ? (rc.remotes.length ? `Detected remotes: ${rc.remotes.map((r) => `<code>${esc(r)}</code>`).join(", ")}` : "rclone installed — configure a remote (e.g. encrypted Google Drive) via <code>rclone config</code>.") : "rclone not found on PATH."}</div>
-          <form id="rclone-form" class="form-stack">
-            <input name="remote" value="${esc(rc.remote || "")}" placeholder="e.g. gdrive-crypt:sudut-backups" />
-            <div class="row">
-              <label class="check-label small"><input type="checkbox" name="sync_uploads" ${rc.sync_uploads ? "checked" : ""} /> Include uploads/</label>
-              <label class="check-label small"><input type="checkbox" name="auto_sync" ${rc.auto_sync ? "checked" : ""} /> Auto-sync daily</label>
-            </div>
-            <div class="row">
-              <button type="submit" class="btn sm">Save Target</button>
-              <button type="button" id="rclone-sync-btn" class="btn sm primary" ${!rc.installed || !rc.remote ? "disabled" : ""}>${rc.running ? "Syncing…" : "Sync Now"}</button>
-            </div>
-          </form>
-          ${rc.last_sync ? `<div class="small muted">Last sync: ${esc(rc.last_sync.slice(0, 19).replace("T", " "))} — ${esc(rc.last_status || "")}</div>` : ""}` : ""}
+        </div>`;
+    } else if (st === "integrations") {
+      body = `
+        <div class="grid cols-2">
+          <div class="card form-stack">
+            <h3>Sudut-to-Sudut Peers</h3>
+            <p class="small muted" style="margin:0">Pair with friends or another Sudut instance for direct encrypted chat, calls, alerts, and media up to 20 MB.</p>
+            <button type="button" class="btn sm primary" id="set-peers-btn">Manage Peers</button>
+          </div>
+          <div class="card form-stack">
+            <h3>Friend Invite QR</h3>
+            <p class="small muted" style="margin:0">Let someone scan a QR or open a link to appear in People and start a private chat immediately.</p>
+            <button type="button" class="btn sm" id="set-invite-btn">Manage Invite QRs</button>
+          </div>
         </div>
-      </div>`;
-      })()}
+        ${exitVpn.installed ? `
+        <div class="card form-stack">
+          <div class="row-between">
+            <h3 style="margin:0">Exit Node VPN</h3>
+            <span class="svc-pill"><span class="svc-dot up"></span>${exitVpn.mode === "wg" ? "WireGuard" : exitVpn.mode === "vless" ? "VLESS" : "Direct ISP"}</span>
+          </div>
+          <div class="small muted">
+            Optional host <code>exit-mode</code> switcher.
+            WG handshake: <strong>${exitVpn.wg_handshake_age >= 0 ? `${exitVpn.wg_handshake_age}s ago` : "—"}</strong> ·
+            Xray: <strong>${exitVpn.xray_running ? "running" : "stopped"}</strong>
+            ${exitVpn.exit_ip ? ` · Exit IP: <code class="mono">${esc(exitVpn.exit_ip)}</code>` : ""}
+          </div>
+          <div class="row" style="gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn sm ${exitVpn.mode === "wg" ? "primary" : ""}" data-exit-mode="wg">WireGuard</button>
+            <button type="button" class="btn sm ${exitVpn.mode === "vless" ? "primary" : ""}" data-exit-mode="vless">VLESS</button>
+            <button type="button" class="btn sm ${exitVpn.mode === "off" ? "primary" : ""}" data-exit-mode="off">Direct ISP</button>
+            <button type="button" class="btn sm" id="exit-probe-btn">Check Exit IP</button>
+          </div>
+          <div class="small muted" id="exit-ip-result"></div>
+        </div>` : ""}`;
+    } else {
+      body = `
+        ${hddBarHTML(health.hdd, hasQuota ? "Workspace Storage" : "Persistent Storage")}
+        <div class="grid cols-2">
+          <div class="card form-stack">
+            <h3>${hasQuota ? "Workspace Status" : "Server Health"}</h3>
+            <div class="fact-grid">
+              <div class="fact-box"><div class="k">Version</div><div>v${esc(health.version)}</div></div>
+              ${showHost ? `
+              <div class="fact-box"><div class="k">App RAM (RSS)</div><div>${(health.rss_kb / 1024).toFixed(1)} MB</div></div>
+              <div class="fact-box"><div class="k">Host RAM Avail</div><div>${sys.mem_avail_kb ? `${(sys.mem_avail_kb / 1024).toFixed(0)} / ${(sys.mem_total_kb / 1024).toFixed(0)} MB${hostRamPct ? ` (${hostRamPct}% used)` : ""}` : "—"}</div></div>
+              <div class="fact-box"><div class="k">CPU Temp</div><div>${sys.cpu_temp_c != null ? `${sys.cpu_temp_c.toFixed(1)} °C` : "—"}</div></div>
+              <div class="fact-box"><div class="k">Load Avg</div><div class="mono">${esc(sys.load_avg || "—")}</div></div>
+              <div class="fact-box"><div class="k">Sys Uptime</div><div>${fmtUptime(sys.sys_uptime_sec || health.uptime_sec)}</div></div>
+              <div class="fact-box"><div class="k">Database</div><div>${fmtBytes(health.db_bytes)}</div></div>
+              <div class="fact-box"><div class="k">Uploads / Backups</div><div>${fmtBytes(health.uploads_bytes)} / ${fmtBytes(health.backups_bytes)}</div></div>
+              <div class="fact-box"><div class="k">Kernel / Arch</div><div class="small mono">${esc((sys.kernel || "").split("-")[0] || "—")} / ${esc(sys.arch || "—")}</div></div>` : `
+              <div class="fact-box"><div class="k">Uptime</div><div>${fmtUptime(health.uptime_sec)}</div></div>
+              <div class="fact-box"><div class="k">Database</div><div>${fmtBytes(health.db_bytes)}</div></div>
+              <div class="fact-box"><div class="k">Uploads</div><div>${fmtBytes(health.uploads_bytes)}</div></div>
+              <div class="fact-box"><div class="k">Backups</div><div>${fmtBytes(health.backups_bytes)}</div></div>`}
+            </div>
+            ${showHost && (sys.services || []).length ? `<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:4px">${sys.services.map((s) => `<span class="svc-pill"><span class="svc-dot${s.running ? " up" : ""}"></span>${esc(s.name)}</span>`).join("")}</div>` : ""}
+            ${showHost ? ((sys.storage_alerts || []).length
+              ? `<div class="alert-box"><strong>⚠ Storage Alert:</strong><br/>${sys.storage_alerts.map((a) => esc(a)).join("<br/>")}</div>`
+              : `<div class="ok-box">✓ Storage clean (mount rw, no recent I/O errors)</div>`) : ""}
+          </div>
+          <div class="card form-stack">
+            <div class="row-between"><h3>Backups &amp; Export</h3><div class="row"><button id="backup-now-btn" class="btn sm primary">Backup Now</button><a class="btn sm" href="/api/export">↓ JSON Export</a></div></div>
+            <div class="grid" style="gap:6px">
+              ${(health.backups || []).length
+                ? health.backups.map((b) => `
+                    <div class="row-between" style="padding:5px 8px;background:var(--surface-2);border-radius:8px">
+                      <span class="small mono">${esc(b.name)} (${fmtBytes(b.size_bytes)})</span>
+                      <a class="btn xs" href="/api/backups/${encodeURIComponent(b.name)}">↓</a>
+                    </div>`).join("")
+                : `<div class="small muted">No backups yet.</div>`}
+            </div>
+            ${showRclone ? `
+            <hr style="border:none;border-top:1px solid var(--border);margin:4px 0" />
+            <h3 style="margin:0">Remote Backup Sync (rclone)</h3>
+            <div class="small muted">${rc.installed ? (rc.remotes.length ? `Detected remotes: ${rc.remotes.map((r) => `<code>${esc(r)}</code>`).join(", ")}` : "rclone installed — configure a remote via <code>rclone config</code>.") : "rclone not found on PATH."}</div>
+            <form id="rclone-form" class="form-stack">
+              <input name="remote" value="${esc(rc.remote || "")}" placeholder="e.g. gdrive-crypt:sudut-backups" />
+              <div class="row">
+                <label class="check-label small"><input type="checkbox" name="sync_uploads" ${rc.sync_uploads ? "checked" : ""} /> Include uploads/</label>
+                <label class="check-label small"><input type="checkbox" name="auto_sync" ${rc.auto_sync ? "checked" : ""} /> Auto-sync daily</label>
+              </div>
+              <div class="row">
+                <button type="submit" class="btn sm">Save Target</button>
+                <button type="button" id="rclone-sync-btn" class="btn sm primary" ${!rc.installed || !rc.remote ? "disabled" : ""}>${rc.running ? "Syncing…" : "Sync Now"}</button>
+              </div>
+            </form>
+            ${rc.last_sync ? `<div class="small muted">Last sync: ${esc(rc.last_sync.slice(0, 19).replace("T", " "))} — ${esc(rc.last_status || "")}</div>` : ""}` : ""}
+          </div>
+        </div>`;
+    }
+
+    el.innerHTML = `
+      <div class="subtabs">
+        ${[["general", "General"], ["security", "Security & Tokens"], ["integrations", "Peers & Sharing"], ["data", "Data & Status"]].map(([k, lbl]) => `<button type="button" class="${st === k ? "active" : ""}" data-st="${k}">${esc(lbl)}</button>`).join("")}
+      </div>
+      ${body}
     `;
+
+    $$("[data-st]", el).forEach((b) => (b.onclick = () => { state.settingsTab = b.dataset.st; renderSettings(); }));
+    if ($("#set-peers-btn")) $("#set-peers-btn").onclick = () => openPeersModal();
+    if ($("#set-invite-btn")) $("#set-invite-btn").onclick = () => openFriendInviteModal();
 
     $$("[data-exit-mode]", el).forEach((b) => (b.onclick = async () => {
       const mode = b.dataset.exitMode;
@@ -4540,15 +4760,15 @@
         const resEl = $("#exit-ip-result");
         resEl.textContent = "Checking exit IP…";
         try {
-          const st = await api("/api/exit-vpn?probe=1");
-          resEl.textContent = st.exit_ip ? `Active exit IP (${st.mode}): ${st.exit_ip}` : "Could not reach IP check endpoint.";
+          const stProbe = await api("/api/exit-vpn?probe=1");
+          resEl.textContent = stProbe.exit_ip ? `Active exit IP (${stProbe.mode}): ${stProbe.exit_ip}` : "Could not reach IP check endpoint.";
         } catch (err) {
           resEl.textContent = err.message;
         }
       };
     }
 
-    $("#pref-form").onsubmit = async (e) => {
+    if ($("#pref-form")) $("#pref-form").onsubmit = async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
       const newOwner = String(fd.get("owner") || "").trim();
@@ -4562,7 +4782,7 @@
       renderSettings();
     };
     if ($("#copy-new-tok")) $("#copy-new-tok").onclick = () => copyText(newTokenInfo.token);
-    $("#tok-form").onsubmit = async (e) => {
+    if ($("#tok-form")) $("#tok-form").onsubmit = async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
       try {
@@ -4571,8 +4791,8 @@
         renderSettings(created);
       } catch (err) { toast(err.message); }
     };
-    $$("[data-del-tok]", el).forEach((b) => (b.onclick = async () => { if (confirm("Revoke this API token?")) { await api(`/api/tokens/${b.dataset.delTok}`, { method: "DELETE" }); renderSettings(); } }));
-    $("#pw-form").onsubmit = async (e) => {
+    $$("[data-del-tok]", el).forEach((b) => (b.onclick = async () => { if (confirm("Revoke this token?")) { await api(`/api/tokens/${b.dataset.delTok}`, { method: "DELETE" }); renderSettings(); } }));
+    if ($("#pw-form")) $("#pw-form").onsubmit = async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
       try {
@@ -4581,7 +4801,7 @@
         toast("Password updated!");
       } catch (err) { toast(err.message); }
     };
-    $("#habit-add-form").onsubmit = async (e) => {
+    if ($("#habit-add-form")) $("#habit-add-form").onsubmit = async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
       await api("/api/habits", { method: "POST", body: { icon: fd.get("icon") || "●", name: fd.get("name") } });
@@ -4589,7 +4809,7 @@
       renderSettings();
     };
     $$("[data-del-habit]", el).forEach((b) => (b.onclick = async () => { if (confirm("Delete habit & history?")) { await api(`/api/habits/${b.dataset.delHabit}`, { method: "DELETE" }); renderSettings(); } }));
-    $("#backup-now-btn").onclick = async () => { await api("/api/backups", { method: "POST" }); toast("Backup created"); renderSettings(); };
+    if ($("#backup-now-btn")) $("#backup-now-btn").onclick = async () => { await api("/api/backups", { method: "POST" }); toast("Backup created"); renderSettings(); };
     const rcloneForm = $("#rclone-form");
     if (rcloneForm) rcloneForm.onsubmit = async (e) => {
       e.preventDefault();
@@ -4609,7 +4829,7 @@
         renderSettings();
       } catch (err) { toast(err.message); renderSettings(); }
     };
-    $("#vcf-btn").onclick = async () => {
+    if ($("#vcf-btn")) $("#vcf-btn").onclick = async () => {
       const f = $("#vcf-input").files[0];
       if (!f) { toast("Pick a .vcf file first"); return; }
       const fd = new FormData();
@@ -4631,23 +4851,27 @@
     const data = await api(`/api/search?q=${encodeURIComponent(q)}`);
     const clipMap = new Map((data.clips || []).map((c) => [c.id, c]));
     const taskMap = new Map((data.tasks || []).map((t) => [t.id, t]));
-    const hasAny = data.clips.length || data.notes.length || data.people.length || data.tasks.length || data.interactions.length || data.gifts.length || (data.money || []).length || (data.qr_codes || []).length || (data.bookmarks || []).length;
+    const hasAny = data.clips.length || data.notes.length || data.people.length || data.tasks.length || data.interactions.length || data.gifts.length || (data.money || []).length || (data.qr_codes || []).length || (data.bookmarks || []).length || (data.files || []).length;
     el.innerHTML = `
       <div class="small muted">Results for “${esc(q)}”</div>
       ${(data.bookmarks || []).length ? `<h3>Bookmarks</h3><div class="grid">${data.bookmarks.map((b) => `<div class="card"><a href="${esc(safeHref(b.url))}" target="_blank" rel="noopener noreferrer" style="color:var(--accent)"><strong>${esc(b.title)} ↗</strong></a><div class="small muted mono">${esc(b.url)}</div></div>`).join("")}</div>` : ""}
+      ${(data.files || []).length ? `<h3>Files</h3><div class="grid">${data.files.map((f) => fileRowHTML(f, false)).join("")}</div>` : ""}
       ${(data.qr_codes || []).length ? `<h3>QR Codes</h3><div class="grid cols-2">${data.qr_codes.map(qrCardHTML).join("")}</div>` : ""}
       ${data.people.length ? `<h3>People</h3><div class="grid cols-2">${data.people.map((p) => `<div class="card person-card" data-jump-person="${p.id}">${avatarHTML(p)}<div><strong>${esc(p.name)}</strong><div class="small muted">${esc(p.relation)}${p.company ? ` · ${esc(p.company)}` : ""}</div></div></div>`).join("")}</div>` : ""}
       ${data.interactions.length ? `<h3>Interactions</h3><div class="grid">${data.interactions.map((it) => `<div class="card" style="cursor:pointer" data-jump-person="${it.person_id}"><strong>${esc(it.person_name)}</strong> <span class="badge">${esc(it.kind)}</span> <span class="small muted">${esc(it.happened_on)}</span><div>${esc(it.summary)}</div></div>`).join("")}</div>` : ""}
       ${data.gifts.length ? `<h3>Gifts</h3><div class="grid cols-2">${data.gifts.map((g) => `<div class="card" style="cursor:pointer" data-jump-person="${g.person_id}"><strong>${esc(g.name)}</strong> <span class="badge ${esc(g.status)}">${esc(g.status)}</span><div class="small muted">For ${esc(g.person_name)}</div></div>`).join("")}</div>` : ""}
-      ${(data.money || []).length ? `<h3>Money</h3><div class="grid">${data.money.map((tx) => `<div class="card row-between"><div><span class="badge ${tx.kind === "income" ? "ok" : "high"}">${esc(tx.kind)}</span> <strong>${esc(tx.category)}</strong> <span class="small muted">· ${esc(tx.tx_date)} · ${esc(tx.note)}</span></div><strong style="color:${tx.kind === "income" ? "var(--ok)" : "var(--danger)"}">${tx.kind === "income" ? "+" : "-"}${esc(fmtMoney(tx.amount, tx.currency))}</strong></div>`).join("")}</div>` : ""}
+      ${(data.money || []).length ? `<h3>Money</h3><div class="grid">${data.money.map((tx) => `<div class="card row-between" style="cursor:pointer" data-jump-month="${esc((tx.tx_date || "").slice(0, 7))}"><div><span class="badge ${tx.kind === "income" ? "ok" : "high"}">${esc(tx.kind)}</span> <strong>${esc(tx.category)}</strong> <span class="small muted">· ${esc(tx.tx_date)} · ${esc(tx.note)}</span></div><strong style="color:${tx.kind === "income" ? "var(--ok)" : "var(--danger)"}">${tx.kind === "income" ? "+" : "-"}${esc(fmtMoney(tx.amount, tx.currency))}</strong></div>`).join("")}</div>` : ""}
       ${data.clips.length ? `<h3>Clips</h3><div class="grid cols-2">${data.clips.map(clipCardHTML).join("")}</div>` : ""}
-      ${data.notes.length ? `<h3>Journal</h3><div class="grid">${data.notes.map((n) => `<div class="card"><strong>${esc(n.note_date)} · ${n.mood ? esc(MOODS[n.mood] || "") + " " : ""}${esc(n.title || "Entry")}</strong><div class="md-body">${renderMD(n.body)}</div></div>`).join("")}</div>` : ""}
+      ${data.notes.length ? `<h3>Journal</h3><div class="grid">${data.notes.map((n) => `<div class="card" style="cursor:pointer" data-jump-notes="${esc(n.title || "")}"><strong>${esc(n.note_date)} · ${n.mood ? esc(MOODS[n.mood] || "") + " " : ""}${esc(n.title || "Entry")}</strong><div class="md-body">${renderMD(n.body)}</div></div>`).join("")}</div>` : ""}
       ${data.tasks.length ? `<h3>Tasks</h3><div class="grid">${data.tasks.map(taskRowHTML).join("")}</div>` : ""}
       ${!hasAny ? `<div class="card empty">Nothing found.</div>` : ""}
     `;
     bindClipActions(el, clipMap, () => renderSearch(q));
     bindTaskActions(el, taskMap, () => renderSearch(q));
     bindQRActions(el, new Map((data.qr_codes || []).map((x) => [x.id, x])), () => renderSearch(q));
+    $$("[data-zoom-file]", el).forEach((img) => (img.onclick = () => openFileLightbox(img.dataset.zoomFile, img.dataset.zoomName)));
+    $$("[data-jump-month]", el).forEach((row) => (row.onclick = () => { if (row.dataset.jumpMonth) state.moneyMonth = row.dataset.jumpMonth; state.moneyView = "tx"; $("#global-search").value = ""; switchTab("money"); }));
+    $$("[data-jump-notes]", el).forEach((row) => (row.onclick = () => { $("#global-search").value = ""; switchTab("notes"); }));
     $$("[data-jump-person]", el).forEach((card) => (card.onclick = () => { state.personTab = "timeline"; switchTab("person-detail", { personId: Number(card.dataset.jumpPerson) }); }));
   }
 
@@ -4672,25 +4896,34 @@
     };
 
     const doLogout = async () => { await api("/api/auth/logout", { method: "POST" }).catch(() => {}); showLogin(); };
-    $("#logout-btn").onclick = doLogout;
-    $("#mobile-logout-btn").onclick = doLogout;
-    $("#mobile-settings-btn").onclick = () => switchTab("settings");
-
-    $("#theme-btn").onclick = () => {
+    const toggleTheme = () => {
       document.body.classList.toggle("light");
       localStorage.setItem("portal_theme", document.body.classList.contains("light") ? "light" : "dark");
     };
+    const closeMoreSheet = () => $("#more-sheet-backdrop")?.classList.add("hidden");
+    const openMoreSheet = () => $("#more-sheet-backdrop")?.classList.remove("hidden");
+
+    $("#logout-btn").onclick = doLogout;
+    $("#mobile-logout-btn").onclick = doLogout;
+    $("#mobile-settings-btn").onclick = () => switchTab("settings");
+    $("#theme-btn").onclick = toggleTheme;
+    if ($("#mobile-more-btn")) $("#mobile-more-btn").onclick = openMoreSheet;
+    if ($("#more-sheet-close")) $("#more-sheet-close").onclick = closeMoreSheet;
+    if ($("#more-sheet-backdrop")) $("#more-sheet-backdrop").onclick = (e) => { if (e.target.id === "more-sheet-backdrop") closeMoreSheet(); };
+    $$("[data-sheet-tab]").forEach((b) => (b.onclick = () => { closeMoreSheet(); $("#global-search").value = ""; switchTab(b.dataset.sheetTab); }));
+    if ($("#more-theme-btn")) $("#more-theme-btn").onclick = () => { toggleTheme(); closeMoreSheet(); };
+    if ($("#more-logout-btn")) $("#more-logout-btn").onclick = () => { closeMoreSheet(); doLogout(); };
 
     $("#modal-close").onclick = closeModal;
     $("#modal-backdrop").onclick = (e) => { if (e.target.id === "modal-backdrop") closeModal(); };
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") { closeModal(); state.gPrefix = false; return; }
+      if (e.key === "Escape") { closeModal(); closeMoreSheet(); state.gPrefix = false; return; }
       if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
       if (e.key === "/") { e.preventDefault(); $("#global-search").focus(); return; }
       if (e.key === "g") { state.gPrefix = true; setTimeout(() => (state.gPrefix = false), 1200); return; }
       if (state.gPrefix) {
         state.gPrefix = false;
-        const map = { h: "home", a: "calendar", l: "limits", p: "people", n: "notes", c: "clips", b: "bookmarks", q: "qr", t: "tasks", m: "money", d: "debts", f: "files", s: "settings" };
+        const map = { h: "home", r: "chat", a: "calendar", l: "limits", p: "people", n: "notes", c: "clips", b: "bookmarks", q: "qr", t: "tasks", m: "money", d: "debts", f: "files", s: "settings" };
         if (map[e.key]) switchTab(map[e.key]);
       }
     });

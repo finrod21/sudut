@@ -18,7 +18,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-const portalVersion = "3.6.3"
+const portalVersion = "3.7.0"
 
 //go:embed web/*
 var webFS embed.FS
@@ -148,6 +148,7 @@ func main() {
 	mux.HandleFunc("/api/limits", srv.requireAuth(srv.handleLimits))
 	mux.HandleFunc("/api/limits/five-hour", srv.requireAuth(srv.handleLimitFiveHour))
 	mux.HandleFunc("/api/limits/weekly", srv.requireAuth(srv.handleLimitWeekly))
+	mux.HandleFunc("/api/limits/config", srv.requireAuth(srv.handleLimitConfig))
 	mux.HandleFunc("/api/clips", srv.requireAuth(srv.handleClips))
 	mux.HandleFunc("/api/clips/", srv.requireAuth(srv.handleClipByID))
 	mux.HandleFunc("/api/notes", srv.requireAuth(srv.handleNotes))

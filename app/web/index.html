@@ -6,6 +6,8 @@
   <meta name="theme-color" content="#080b12" />
   <title>Sudut</title>
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/manifest.json" />
   <link rel="stylesheet" href="/style.css" />
 </head>
@@ -41,19 +43,24 @@
         <span class="ver-pill">v3</span>
       </div>
       <nav class="nav" id="sidebar-nav">
+        <div class="nav-section">Daily</div>
         <button data-tab="home" class="active"><span>⌂</span> Today</button>
+        <button data-tab="chat"><span>◩</span> Chat</button>
         <button data-tab="calendar"><span>◫</span> Calendar</button>
-        <button data-tab="limits"><span>⏳</span> Limits</button>
+        <button data-tab="tasks"><span>✓</span> Tasks</button>
+        <div class="nav-section">Memory</div>
         <button data-tab="people"><span>◉</span> People</button>
         <button data-tab="notes"><span>✎</span> Journal</button>
         <button data-tab="clips"><span>⧉</span> Clips</button>
         <button data-tab="bookmarks"><span>⚑</span> Bookmarks</button>
+        <div class="nav-section">Tools</div>
+        <button data-tab="files"><span>⊞</span> Files</button>
         <button data-tab="qr"><span>▣</span> QR Saver</button>
-        <button data-tab="tasks"><span>✓</span> Tasks</button>
+        <button data-tab="limits"><span>⏳</span> AI Limits</button>
+        <div class="nav-section">Finance</div>
         <button data-tab="money"><span>$</span> Money</button>
         <button data-tab="debts"><span>⇄</span> Debts</button>
-        <button data-tab="chat"><span>◩</span> Chat</button>
-        <button data-tab="files"><span>⊞</span> Files</button>
+        <div class="nav-section">System</div>
         <button data-tab="settings"><span>⚙</span> Settings</button>
       </nav>
       <div class="sidebar-footer">
@@ -75,20 +82,37 @@
       <main id="content" class="content"></main>
     </div>
 
-    <nav class="bottom-nav" id="bottom-nav">
+    <nav class="bottom-nav" id="bottom-nav" aria-label="Primary navigation">
       <button data-tab="home" class="active"><span>⌂</span><small>Today</small></button>
-      <button data-tab="calendar"><span>◫</span><small>Cal</small></button>
-      <button data-tab="limits"><span>⏳</span><small>Limits</small></button>
-      <button data-tab="people"><span>◉</span><small>People</small></button>
-      <button data-tab="notes"><span>✎</span><small>Journal</small></button>
-      <button data-tab="clips"><span>⧉</span><small>Clips</small></button>
-      <button data-tab="qr"><span>▣</span><small>QR</small></button>
-      <button data-tab="tasks"><span>✓</span><small>Tasks</small></button>
-      <button data-tab="money"><span>$</span><small>Money</small></button>
-      <button data-tab="debts"><span>⇄</span><small>Debts</small></button>
       <button data-tab="chat"><span>◩</span><small>Chat</small></button>
-      <button data-tab="files"><span>⊞</span><small>Files</small></button>
+      <button data-tab="people"><span>◉</span><small>People</small></button>
+      <button data-tab="tasks"><span>✓</span><small>Tasks</small></button>
+      <button type="button" id="mobile-more-btn" aria-label="More sections"><span>⋯</span><small>More</small></button>
     </nav>
+  </div>
+
+  <!-- Mobile More Sheet -->
+  <div id="more-sheet-backdrop" class="more-sheet-backdrop hidden">
+    <div class="more-sheet" role="dialog" aria-modal="true" aria-label="More sections">
+      <div class="more-sheet-head">
+        <strong>More sections</strong>
+        <button type="button" id="more-sheet-close" class="btn ghost sm icon-only" aria-label="Close">✕</button>
+      </div>
+      <div class="more-grid">
+        <button type="button" data-sheet-tab="calendar"><span>◫</span><small>Calendar</small></button>
+        <button type="button" data-sheet-tab="notes"><span>✎</span><small>Journal</small></button>
+        <button type="button" data-sheet-tab="clips"><span>⧉</span><small>Clips</small></button>
+        <button type="button" data-sheet-tab="bookmarks"><span>⚑</span><small>Bookmarks</small></button>
+        <button type="button" data-sheet-tab="files"><span>⊞</span><small>Files</small></button>
+        <button type="button" data-sheet-tab="qr"><span>▣</span><small>QR Saver</small></button>
+        <button type="button" data-sheet-tab="limits"><span>⏳</span><small>AI Limits</small></button>
+        <button type="button" data-sheet-tab="money"><span>$</span><small>Money</small></button>
+        <button type="button" data-sheet-tab="debts"><span>⇄</span><small>Debts</small></button>
+        <button type="button" data-sheet-tab="settings"><span>⚙</span><small>Settings</small></button>
+        <button type="button" id="more-theme-btn"><span>◐</span><small>Theme</small></button>
+        <button type="button" id="more-logout-btn"><span>⏻</span><small>Lock</small></button>
+      </div>
+    </div>
   </div>
 
   <!-- Modal -->

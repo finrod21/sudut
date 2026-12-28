@@ -17,7 +17,31 @@ const (
 	settingWeeklyDay     = "ag_weekly_day"
 	settingWeeklyTime    = "ag_weekly_time"
 	settingFiveHourStart = "ag_5h_started_at"
+	settingLimitProvider = "limit_provider"
+	settingLimitWinHours = "limit_window_hours"
 )
+
+func (s *Store) limitWindowHours() int {
+	if raw, ok := s.getSetting(settingLimitWinHours); ok {
+		if n, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil && n >= 1 && n <= 72 {
+			return n
+		}
+	}
+	return int(limitFiveHourDuration / time.Hour)
+}
+
+func (s *Store) limitWindowDuration() time.Duration {
+	return time.Duration(s.limitWindowHours()) * time.Hour
+}
+
+func (s *Store) limitProvider() string {
+	if raw, ok := s.getSetting(settingLimitProvider); ok {
+		if p := strings.TrimSpace(raw); p != "" {
+			return p
+		}
+	}
+	return "AI Quota"
+}
 
 // LimitEvent is one entry in the reset-schedule history (starts, clears,
 // weekly schedule changes). It is a scheduler log, not usage metering.
@@ -30,9 +54,12 @@ type LimitEvent struct {
 	Note    string `json:"note,omitempty"`
 }
 
-// LimitsState is the computed Antigravity reset schedule at a point in time.
-// Countdowns are derived from the saved anchors, never from quota usage.
+// LimitsState is the computed AI quota reset schedule at a point in time.
+// Countdowns are derived from the saved anchors, never from live usage polling.
 type LimitsState struct {
+	Provider    string `json:"provider"`
+	WindowHours int    `json:"window_hours"`
+
 	WeeklyConfigured   bool   `json:"weekly_configured"`
 	WeeklyDay          int    `json:"weekly_day"` // 1=Mon .. 7=Sun (ISO)
 	WeeklyTime         string `json:"weekly_time,omitempty"`
@@ -91,7 +118,12 @@ func weeklyDayName(day int) string {
 }
 
 func (s *Store) getLimits(now time.Time, withEvents bool) (LimitsState, error) {
-	st := LimitsState{ServerNow: now.Format(time.RFC3339)}
+	winDur := s.limitWindowDuration()
+	st := LimitsState{
+		Provider:    s.limitProvider(),
+		WindowHours: int(winDur / time.Hour),
+		ServerNow:   now.Format(time.RFC3339),
+	}
 
 	dayRaw, okDay := s.getSetting(settingWeeklyDay)
 	timeRaw, okTime := s.getSetting(settingWeeklyTime)
@@ -114,7 +146,7 @@ func (s *Store) getLimits(now time.Time, withEvents bool) (LimitsState, error) {
 
 	if raw, ok := s.getSetting(settingFiveHourStart); ok {
 		if started, err := time.Parse(time.RFC3339, strings.TrimSpace(raw)); err == nil {
-			reset := started.Add(limitFiveHourDuration)
+			reset := started.Add(winDur)
 			st.FiveHourStartedAt = started.Format(time.RFC3339)
 			st.FiveHourResetAt = reset.Format(time.RFC3339)
 			if reset.After(now) {
@@ -173,32 +205,34 @@ func (s *Store) listLimitEvents(limit int) ([]LimitEvent, error) {
 	return out, rows.Err()
 }
 
-// startFiveHour anchors a fresh 5-hour reset window at now. This is the same
-// action whether the user is starting a session or has just hit the cap.
+// startFiveHour anchors a fresh session reset window at now.
 func (s *Store) startFiveHour(now time.Time) (LimitsState, error) {
 	now = now.Truncate(time.Second)
+	winHours := s.limitWindowHours()
+	winDur := time.Duration(winHours) * time.Hour
 	at := now.Format(time.RFC3339)
-	reset := now.Add(limitFiveHourDuration).Format(time.RFC3339)
+	reset := now.Add(winDur).Format(time.RFC3339)
 	if err := s.setSetting(settingFiveHourStart, at); err != nil {
 		return LimitsState{}, err
 	}
-	if err := s.logLimitEvent("five_hour", "start", at, reset, "5-hour window started"); err != nil {
+	if err := s.logLimitEvent("five_hour", "start", at, reset, fmt.Sprintf("%d-hour window started", winHours)); err != nil {
 		return LimitsState{}, err
 	}
 	return s.getLimits(now, true)
 }
 
-// setFiveHourManual anchors the 5-hour window at a user-supplied start time
-// (for when the exact start was forgotten). The window must still be active.
+// setFiveHourManual anchors the rolling window at a user-supplied start time.
 func (s *Store) setFiveHourManual(startedAt, now time.Time) (LimitsState, error) {
 	startedAt = startedAt.Truncate(time.Second)
 	now = now.Truncate(time.Second)
-	reset := startedAt.Add(limitFiveHourDuration)
+	winHours := s.limitWindowHours()
+	winDur := time.Duration(winHours) * time.Hour
+	reset := startedAt.Add(winDur)
 	if startedAt.After(now.Add(time.Minute)) {
 		return LimitsState{}, fmt.Errorf("%w: started time cannot be in the future", errInvalidLimitTime)
 	}
 	if !reset.After(now) {
-		return LimitsState{}, fmt.Errorf("%w: that 5-hour window has already ended", errInvalidLimitTime)
+		return LimitsState{}, fmt.Errorf("%w: that %d-hour window has already ended", errInvalidLimitTime, winHours)
 	}
 	at := startedAt.Format(time.RFC3339)
 	resetAt := reset.Format(time.RFC3339)
@@ -207,6 +241,30 @@ func (s *Store) setFiveHourManual(startedAt, now time.Time) (LimitsState, error)
 	}
 	note := "Manual anchor set · started " + startedAt.Format("Mon 15:04")
 	if err := s.logLimitEvent("five_hour", "manual", now.Format(time.RFC3339), resetAt, note); err != nil {
+		return LimitsState{}, err
+	}
+	return s.getLimits(now, true)
+}
+
+func (s *Store) setLimitConfig(provider string, windowHours int, now time.Time) (LimitsState, error) {
+	provider = strings.TrimSpace(provider)
+	if provider == "" {
+		provider = "AI Quota"
+	}
+	if len(provider) > 40 {
+		provider = provider[:40]
+	}
+	if windowHours < 1 || windowHours > 72 {
+		return LimitsState{}, fmt.Errorf("window_hours must be between 1 and 72")
+	}
+	if err := s.setSetting(settingLimitProvider, provider); err != nil {
+		return LimitsState{}, err
+	}
+	if err := s.setSetting(settingLimitWinHours, strconv.Itoa(windowHours)); err != nil {
+		return LimitsState{}, err
+	}
+	note := fmt.Sprintf("Tracker set to %s (%dh window)", provider, windowHours)
+	if err := s.logLimitEvent("config", "config", now.Truncate(time.Second).Format(time.RFC3339), "", note); err != nil {
 		return LimitsState{}, err
 	}
 	return s.getLimits(now, true)

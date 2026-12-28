@@ -5,23 +5,23 @@ window.PortalCall = (() => {
     const s = document.createElement("style");
     s.id = "pcall-style";
     s.textContent = `
-      .pcall-ring { position:fixed; top:calc(14px + env(safe-area-inset-top,0px)); left:50%; transform:translateX(-50%); z-index:120; background:#161b22; border:1px solid #3fb950; color:#e6edf3; padding:12px 16px; border-radius:14px; box-shadow:0 12px 32px rgba(0,0,0,.6); display:flex; align-items:center; gap:12px; width:min(92vw,380px); }
+      .pcall-ring { position:fixed; top:calc(14px + env(safe-area-inset-top,0px)); left:50%; transform:translateX(-50%); z-index:120; background:#101726; border:1px solid #34d399; color:#edf2f7; padding:12px 16px; border-radius:14px; box-shadow:0 16px 40px rgba(0,0,0,.6); display:flex; align-items:center; gap:12px; width:min(92vw,390px); backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px); }
       .pcall-ring .pc-meta { flex:1; min-width:0; }
-      .pcall-ring .pc-name { font-weight:600; font-size:14px; }
-      .pcall-ring .pc-sub { font-size:12px; color:#8b949e; }
-      .pcall-btn { border:1px solid #30363d; background:#21262d; color:#e6edf3; border-radius:999px; padding:7px 12px; cursor:pointer; font-size:13px; font-weight:600; }
+      .pcall-ring .pc-name { font-weight:650; font-size:14px; }
+      .pcall-ring .pc-sub { font-size:12px; color:#94a3b8; }
+      .pcall-btn { border:1px solid rgba(148,163,184,.24); background:#162033; color:#edf2f7; border-radius:999px; padding:7px 12px; cursor:pointer; font-size:13px; font-weight:600; }
       .pcall-btn.ok { background:#34d399; border-color:#34d399; color:#032217; }
-      .pcall-btn.bad { background:#f85149; border-color:#f85149; color:#fff; }
-      .pcall-overlay { position:fixed; right:14px; bottom:calc(68px + env(safe-area-inset-bottom,0px)); z-index:115; width:min(92vw,320px); background:#0c1220; border:1px solid rgba(148,163,184,.24); border-radius:16px; overflow:hidden; box-shadow:0 16px 40px rgba(0,0,0,.65); display:flex; flex-direction:column; color:#edf2f7; font-family:inherit; }
+      .pcall-btn.bad { background:#f87171; border-color:#f87171; color:#fff; }
+      .pcall-overlay { position:fixed; right:14px; bottom:calc(68px + env(safe-area-inset-bottom,0px)); z-index:115; width:min(92vw,320px); background:#080b12; border:1px solid rgba(148,163,184,.22); border-radius:16px; overflow:hidden; box-shadow:0 18px 46px rgba(0,0,0,.65); display:flex; flex-direction:column; color:#edf2f7; font-family:inherit; }
       .pcall-overlay.video { width:min(94vw,420px); }
       .pcall-stage { position:relative; background:#000; min-height:110px; display:flex; align-items:center; justify-content:center; }
       .pcall-overlay.video .pcall-stage { min-height:240px; }
       .pcall-remote { width:100%; max-height:60vh; object-fit:cover; display:block; }
       .pcall-local { position:absolute; right:8px; bottom:8px; width:88px; height:118px; object-fit:cover; border-radius:10px; border:1px solid rgba(255,255,255,.35); background:#111; }
       .pcall-audio-face { padding:22px 14px; text-align:center; display:flex; flex-direction:column; gap:4px; }
-      .pcall-bar { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 12px; background:#161b22; border-top:1px solid #30363d; }
+      .pcall-bar { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 12px; background:#101726; border-top:1px solid rgba(148,163,184,.18); }
       .pcall-controls { display:flex; gap:6px; }
-      .pcall-time { font-size:12px; color:#8b949e; font-variant-numeric:tabular-nums; }
+      .pcall-time { font-size:12px; color:#94a3b8; font-variant-numeric:tabular-nums; }
       .hidden { display:none !important; }
     `;
     document.head.appendChild(s);
@@ -53,16 +53,44 @@ window.PortalCall = (() => {
 
     function startBeep() {
       stopBeep();
-      // Use vibration instead of WebAudio AudioContext to avoid Android 12 AAudio/AudioTrack crashes during WebRTC calls
+      const isAndroid = /Android/i.test(navigator.userAgent || "");
+      let ctx = null;
+      const playChime = () => {
+        if (isAndroid) return;
+        try {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return;
+          if (!ctx) ctx = new AC();
+          if (ctx.state === "suspended") ctx.resume().catch(() => {});
+          const now = ctx.currentTime;
+          [0, 0.22].forEach((offset, idx) => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = "sine";
+            osc.frequency.value = idx === 0 ? 660 : 880;
+            gain.gain.setValueAtTime(0.001, now + offset);
+            gain.gain.exponentialRampToValueAtTime(0.09, now + offset + 0.02);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.18);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(now + offset);
+            osc.stop(now + offset + 0.2);
+          });
+        } catch {}
+      };
+      // Use vibration on Android to avoid Android 12 AAudio/AudioTrack crashes during WebRTC calls
       const pulse = () => {
         try {
           if (navigator.vibrate) navigator.vibrate([220, 120, 220]);
         } catch {}
+        playChime();
       };
       pulse();
-      ringBeep = setInterval(pulse, 1800);
+      ringBeep = setInterval(pulse, 2000);
+      ringBeep._ctx = ctx;
     }
     function stopBeep() {
+      if (ringBeep && ringBeep._ctx) { try { ringBeep._ctx.close(); } catch {} }
       clearInterval(ringBeep); ringBeep = null;
       try {
         if (navigator.vibrate) navigator.vibrate(0);
