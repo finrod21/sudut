@@ -3266,15 +3266,25 @@
       <div class="chat-shell">
         <div class="chat-head-bar">
           <div class="chat-rooms">
-            ${rooms.map((r) => `
-              <span class="chat-room-chip${r.id === state.chatRoomId ? " active" : ""}" data-room-id="${r.id}">
-                ${r.is_peer ? `<span title="Peered Sudut node">🌐</span>` : ""}#${esc(r.name)} <span class="muted">(${r.msg_count})</span>
-                ${state.chatUnread[r.id] > 0 ? `<span class="chat-unread">${state.chatUnread[r.id]}</span>` : ""}
-                ${rooms.length > 1 ? `<span class="del-x" data-del-room="${r.id}" title="Delete room">✕</span>` : ""}
-              </span>`).join("")}
-            <button type="button" class="btn xs" id="chat-add-room" title="New room" style="flex-shrink:0">+</button>
+            <div class="chat-rooms-head">
+              <span>Rooms</span>
+              <button type="button" class="btn xs" id="chat-add-room-desk" title="New room">+ New</button>
+            </div>
+            <div class="chat-rooms-list">
+              ${rooms.map((r) => `
+                <span class="chat-room-chip${r.id === state.chatRoomId ? " active" : ""}" data-room-id="${r.id}" title="${esc(r.name)}">
+                  <span class="chat-room-label">${r.is_peer ? `<span title="Peered Sudut node">🌐</span> ` : ""}#${esc(r.name)}</span>
+                  <span class="chat-room-meta">
+                    <span class="muted">(${r.msg_count})</span>
+                    ${state.chatUnread[r.id] > 0 ? `<span class="chat-unread">${state.chatUnread[r.id]}</span>` : ""}
+                    ${rooms.length > 1 ? `<span class="del-x" data-del-room="${r.id}" title="Delete room">✕</span>` : ""}
+                  </span>
+                </span>`).join("")}
+              <button type="button" class="btn xs" id="chat-add-room" title="New room" style="flex-shrink:0">+</button>
+            </div>
           </div>
           <div class="chat-head-actions">
+            <span class="chat-active-title">${activeRoom?.is_peer ? `<span title="Peered Sudut node">🌐</span> ` : ""}#${esc(activeRoom?.name || "Room")}</span>
             <span class="svc-pill" id="chat-live-pill"><span class="svc-dot" id="chat-live-dot"></span><span id="chat-live-text">connecting…</span></span>
             <button type="button" class="btn xs" id="chat-room-search-btn" title="Find a person or room to chat">🔍</button>
             <button type="button" class="btn xs" id="chat-call-btn" title="1:1 Voice call">📞</button>
@@ -3282,42 +3292,44 @@
             <button type="button" class="btn xs chat-tools-btn${(state.chatOnlyPinned || state.chatQuery) ? " has-active" : ""}" id="chat-tools-toggle" title="Room tools & settings">⋯</button>
           </div>
         </div>
-        <div class="chat-tools-drawer${state.chatToolsOpen ? " open" : ""}" id="chat-tools-drawer">
-          <button type="button" class="btn xs" id="chat-share-room" title="Share this room as a private chat-only link">🔗 Share</button>
-          <button type="button" class="btn xs" id="chat-invite-qr" title="Show Friend Invite QR (adds to People + creates 1:1 DM room)">🤝 Invite QR</button>
-          <button type="button" class="btn xs" id="chat-peers-btn" title="Pair with another Sudut node">🌐 Peers</button>
-          <input id="chat-sender-input" value="${esc(state.chatSender)}" placeholder="Device name" style="width:110px;padding:4px 8px;font-size:12px" title="Your device sender label" />
-          <input id="chat-search-input" type="search" value="${esc(state.chatQuery)}" placeholder="Filter…" style="width:120px;padding:4px 8px;font-size:12px" />
-          <button type="button" class="btn xs${state.chatOnlyPinned ? " primary" : ""}" id="chat-pin-filter">📌 Pinned</button>
-          <button type="button" class="btn xs" id="chat-gallery-btn" title="Room media gallery">🖼 Gallery</button>
-          <button type="button" class="btn xs" id="chat-bg-btn" title="Set chat wallpaper from Files">🎨 BG</button>
-          <select id="chat-ttl-sel" title="Disappearing messages timer" style="width:auto;flex:0 0 auto;padding:4px 8px;font-size:12px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border);color:var(--text)">
-            <option value="0"${!activeRoom?.ttl_seconds ? " selected" : ""}>⏱ Off</option>
-            <option value="3600"${activeRoom?.ttl_seconds === 3600 ? " selected" : ""}>⏱ 1h</option>
-            <option value="86400"${activeRoom?.ttl_seconds === 86400 ? " selected" : ""}>⏱ 24h</option>
-            <option value="604800"${activeRoom?.ttl_seconds === 604800 ? " selected" : ""}>⏱ 7d</option>
-          </select>
-          <button type="button" class="btn xs" id="chat-push-btn" title="Lock-screen Web Push notifications">🔔 Push</button>
-        </div>
-
-        <div class="chat-feed" id="chat-feed">
-          ${msgs.length ? msgs.map((m) => chatMsgHTML(m)).join("") : `<div class="empty" style="margin:auto">No messages yet. Type, paste an image (<code>Ctrl+V</code>), or drop any file (up to 200 MB).</div>`}
-        </div>
-        <div id="chat-typing-line" class="typing-line"></div>
-
-        <form class="chat-composer" id="chat-form">
-          <div id="chat-reply-wrap">${state.chatReplyTo ? `<div class="chat-reply-bar"><span>Replying to <strong>${esc(state.chatReplyTo.sender)}</strong>: ${esc((state.chatReplyTo.body || "[media]").slice(0, 60))}</span><button type="button" class="btn xs ghost" id="chat-clear-reply">✕</button></div>` : ""}</div>
-          <div id="chat-pending-wrap">${state.chatPendingFile ? `<span class="chat-pending">📎 ${esc(state.chatPendingFile.name)} (${fmtBytes(state.chatPendingFile.size)}) <button type="button" class="btn xs ghost" id="chat-clear-file">✕</button></span>` : ""}</div>
-          <div class="chat-composer-row">
-            <button type="button" class="btn sm" id="chat-attach-btn" title="Attach image, video, audio, or file">📎</button>
-            <button type="button" class="btn sm" id="chat-mic-btn" title="Record voice note">🎙</button>
-            <button type="button" class="btn sm" id="chat-loc-btn" title="Share current location (Google Maps)">📍</button>
-            <button type="button" class="btn sm${state.chatBurnMode ? " burn-on" : ""}" id="chat-burn-btn" title="Burn after reading">🔥</button>
-            <input type="file" id="chat-file-input" class="hidden" />
-            <textarea id="chat-text-input" rows="1" placeholder="Message…"></textarea>
-            <button type="submit" class="btn primary sm" id="chat-send-btn">Send</button>
+        <div class="chat-main">
+          <div class="chat-tools-drawer${state.chatToolsOpen ? " open" : ""}" id="chat-tools-drawer">
+            <button type="button" class="btn xs" id="chat-share-room" title="Share this room as a private chat-only link">🔗 Share</button>
+            <button type="button" class="btn xs" id="chat-invite-qr" title="Show Friend Invite QR (adds to People + creates 1:1 DM room)">🤝 Invite QR</button>
+            <button type="button" class="btn xs" id="chat-peers-btn" title="Pair with another Sudut node">🌐 Peers</button>
+            <input id="chat-sender-input" value="${esc(state.chatSender)}" placeholder="Device name" style="width:110px;padding:4px 8px;font-size:12px" title="Your device sender label" />
+            <input id="chat-search-input" type="search" value="${esc(state.chatQuery)}" placeholder="Filter…" style="width:120px;padding:4px 8px;font-size:12px" />
+            <button type="button" class="btn xs${state.chatOnlyPinned ? " primary" : ""}" id="chat-pin-filter">📌 Pinned</button>
+            <button type="button" class="btn xs" id="chat-gallery-btn" title="Room media gallery">🖼 Gallery</button>
+            <button type="button" class="btn xs" id="chat-bg-btn" title="Set chat wallpaper from Files">🎨 BG</button>
+            <select id="chat-ttl-sel" title="Disappearing messages timer" style="width:auto;flex:0 0 auto;padding:4px 8px;font-size:12px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border);color:var(--text)">
+              <option value="0"${!activeRoom?.ttl_seconds ? " selected" : ""}>⏱ Off</option>
+              <option value="3600"${activeRoom?.ttl_seconds === 3600 ? " selected" : ""}>⏱ 1h</option>
+              <option value="86400"${activeRoom?.ttl_seconds === 86400 ? " selected" : ""}>⏱ 24h</option>
+              <option value="604800"${activeRoom?.ttl_seconds === 604800 ? " selected" : ""}>⏱ 7d</option>
+            </select>
+            <button type="button" class="btn xs" id="chat-push-btn" title="Lock-screen Web Push notifications">🔔 Push</button>
           </div>
-        </form>
+
+          <div class="chat-feed" id="chat-feed">
+            ${msgs.length ? msgs.map((m) => chatMsgHTML(m)).join("") : `<div class="empty" style="margin:auto">No messages yet. Type, paste an image (<code>Ctrl+V</code>), or drop any file (up to 200 MB).</div>`}
+          </div>
+          <div id="chat-typing-line" class="typing-line"></div>
+
+          <form class="chat-composer" id="chat-form">
+            <div id="chat-reply-wrap">${state.chatReplyTo ? `<div class="chat-reply-bar"><span>Replying to <strong>${esc(state.chatReplyTo.sender)}</strong>: ${esc((state.chatReplyTo.body || "[media]").slice(0, 60))}</span><button type="button" class="btn xs ghost" id="chat-clear-reply">✕</button></div>` : ""}</div>
+            <div id="chat-pending-wrap">${state.chatPendingFile ? `<span class="chat-pending">📎 ${esc(state.chatPendingFile.name)} (${fmtBytes(state.chatPendingFile.size)}) <button type="button" class="btn xs ghost" id="chat-clear-file">✕</button></span>` : ""}</div>
+            <div class="chat-composer-row">
+              <button type="button" class="btn sm" id="chat-attach-btn" title="Attach image, video, audio, or file">📎</button>
+              <button type="button" class="btn sm" id="chat-mic-btn" title="Record voice note">🎙</button>
+              <button type="button" class="btn sm" id="chat-loc-btn" title="Share current location (Google Maps)">📍</button>
+              <button type="button" class="btn sm${state.chatBurnMode ? " burn-on" : ""}" id="chat-burn-btn" title="Burn after reading">🔥</button>
+              <input type="file" id="chat-file-input" class="hidden" />
+              <textarea id="chat-text-input" rows="1" placeholder="Message…"></textarea>
+              <button type="submit" class="btn primary sm" id="chat-send-btn">Send</button>
+            </div>
+          </form>
+        </div>
       </div>`;
 
     const feed = $("#chat-feed");
@@ -3635,7 +3647,7 @@
         renderChat();
       }
     }));
-    $("#chat-add-room").onclick = async () => {
+    const promptAddRoom = async () => {
       const name = prompt("New room name (e.g. Links, Media, A15-PC):");
       if (!name || !name.trim()) return;
       try {
@@ -3644,6 +3656,8 @@
         renderChat();
       } catch (err) { toast(err.message); }
     };
+    $("#chat-add-room").onclick = promptAddRoom;
+    if ($("#chat-add-room-desk")) $("#chat-add-room-desk").onclick = promptAddRoom;
     const openShareModal = async (createdInfo = null, editingId = null) => {
       const room = rooms.find((r) => r.id === state.chatRoomId);
       const [shares, me, people] = await Promise.all([
@@ -3982,7 +3996,8 @@
           const chip = $(`[data-room-id="${ev.room_id}"]`, el);
           if (chip) {
             let b = $(".chat-unread", chip);
-            if (!b) { b = document.createElement("span"); b.className = "chat-unread"; chip.appendChild(b); }
+            const host = $(".chat-room-meta", chip) || chip;
+            if (!b) { b = document.createElement("span"); b.className = "chat-unread"; host.appendChild(b); }
             b.textContent = String(state.chatUnread[ev.room_id] || 1);
           }
         }
