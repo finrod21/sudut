@@ -1729,6 +1729,20 @@
       api("/api/auth/me").catch(() => ({})),
     ]);
     const defaultBase = me?.public_url || location.origin;
+    const isLocalPeerURL = (u) => {
+      try {
+        const parsed = new URL(u);
+        const h = parsed.hostname.toLowerCase();
+        if (parsed.protocol !== "https:") return "uses plain HTTP — browsers block calls/push and external peers expect HTTPS.";
+        if (h === "localhost" || h.endsWith(".local") || h.endsWith(".lan") ||
+          /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) ||
+          /^172\.(1[6-9]|2\d|3[01])\./.test(h) || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h)) {
+          return "points to a local/private address — friends outside your LAN won't be able to reach this Sudut without a public HTTPS URL or tunnel.";
+        }
+        return "";
+      } catch { return ""; }
+    };
+    const peerUrlWarn = isLocalPeerURL(defaultBase);
     const pairCode = inviteInfo?.pair_code || "";
     const qrSrc = pairCode ? `/api/qr/render?size=640&text=${encodeURIComponent(pairCode)}` : "";
     openModal("Add Friend / Connect", `
@@ -1737,7 +1751,8 @@
           <button type="button" class="btn xs" id="sw-to-guest" style="flex:1">👤 Guest (no Sudut)</button>
           <button type="button" class="btn xs primary" id="sw-to-peer" style="flex:1">🌐 Has Sudut (Peer)</button>
         </div>
-        <p class="small muted" style="margin:0">Connect two independent <strong>Sudut</strong> nodes with HMAC-SHA256 signed webhooks and offline retry queue.</p>
+        <p class="small muted" style="margin:0">Connect two independent <strong>Sudut</strong> nodes with HMAC-SHA256 signed webhooks, direct media (≤20 MB), and offline retry queue.</p>
+        <div id="peer-url-warn" class="alert-box small" style="display:${peerUrlWarn ? "block" : "none"}">⚠ Your URL ${esc(peerUrlWarn)}</div>
         ${pairCode ? `
           <div class="token-once" style="display:flex;flex-direction:column;gap:8px;align-items:center;text-align:center">
             <img src="${qrSrc}" alt="Peer Pairing QR" style="width:170px;height:170px;background:#fff;border-radius:10px;padding:6px" />
@@ -1776,6 +1791,16 @@
     `);
     if ($("#sw-to-guest")) $("#sw-to-guest").onclick = () => openFriendInviteModal();
     if ($("#copy-peer-code")) $("#copy-peer-code").onclick = () => copyText(pairCode);
+    const warnEl = $("#peer-url-warn");
+    const syncPeerWarn = (val) => {
+      if (!warnEl) return;
+      const msg = isLocalPeerURL(val);
+      warnEl.textContent = msg ? `⚠ Your URL ${msg}` : "";
+      warnEl.style.display = msg ? "block" : "none";
+    };
+    $$('input[name="base_url"]', $("#modal-body") || document).forEach((inp) => {
+      inp.oninput = () => syncPeerWarn(inp.value.trim());
+    });
     $("#peer-invite-form").onsubmit = async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
