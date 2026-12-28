@@ -136,7 +136,8 @@ window.PortalCall = (() => {
     }
 
     async function ensurePC() {
-      const iceCfg = await opts.getICE().catch(() => ({ iceServers: [{ urls: "stun:stun.cloudflare.com:3478" }] }));
+      const iceCfg = await opts.getICE().catch(() => ({ iceServers: [{ urls: "stun:stun.cloudflare.com:3478" }], turn: false }));
+      const hasTurn = iceCfg?.turn === true;
       pc = new RTCPeerConnection({ iceServers: iceCfg.iceServers || [{ urls: "stun:stun.cloudflare.com:3478" }] });
       localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: isVideo });
       localStream.getTracks().forEach((t) => pc.addTrack(t, localStream));
@@ -157,7 +158,12 @@ window.PortalCall = (() => {
       pc.onconnectionstatechange = () => {
         if (!pc) return;
         if (pc.connectionState === "connected") markConnected();
-        if (pc.connectionState === "failed") { toast("Call connection failed (strict NAT — add TURN)"); cleanup(true); }
+        if (pc.connectionState === "failed") {
+          toast(hasTurn
+            ? "Call connection failed — check network/TURN reachability."
+            : "Call failed — no TURN relay configured (required behind CGNAT/mobile NAT).");
+          cleanup(true);
+        }
         if (pc.connectionState === "disconnected" || pc.connectionState === "closed") cleanup(false);
       };
     }
@@ -167,6 +173,10 @@ window.PortalCall = (() => {
       if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
         toast("Calls require HTTPS and a modern browser.");
         return;
+      }
+      const iceCheck = await opts.getICE().catch(() => ({ turn: false }));
+      if (!iceCheck || iceCheck.turn !== true) {
+        toast("No TURN relay configured — calls only work on direct/open networks and may fail behind CGNAT.");
       }
       callId = "c_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
       isVideo = !!video;
