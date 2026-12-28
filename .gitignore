@@ -1,0 +1,10 @@
+portal
+portal-arm64
+portal-amd64
+sudut
+sudut-*
+*.db
+*.db-wal
+*.db-shm
+.env
+*.local

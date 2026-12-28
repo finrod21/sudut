@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d1117" />
+  <title>Shared File</title>
+  <style>
+    :root { --bg:#0d1117; --surface:#161b22; --surface-2:#21262d; --border:#30363d; --text:#e6edf3; --muted:#8b949e; --accent:#58a6ff; --danger:#f85149; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); min-height:100dvh; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:18px; }
+    .hidden { display:none !important; }
+    .card { width:min(760px,100%); background:var(--surface); border:1px solid var(--border); border-radius:16px; padding:20px; display:flex; flex-direction:column; gap:14px; }
+    .gate { width:min(360px,100%); }
+    .head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; }
+    h2 { margin:0; font-size:17px; word-break:break-word; }
+    .meta { color:var(--muted); font-size:12px; }
+    .preview { background:var(--bg); border:1px solid var(--border); border-radius:12px; padding:10px; display:flex; align-items:center; justify-content:center; overflow:hidden; }
+    .preview img, .preview video { max-width:100%; max-height:70vh; border-radius:8px; }
+    .preview audio { width:100%; }
+    .preview iframe { width:100%; height:70vh; border:none; border-radius:8px; background:#fff; }
+    .preview pre { margin:0; width:100%; max-height:65vh; overflow:auto; font-size:12.5px; line-height:1.45; white-space:pre-wrap; word-break:break-word; }
+    input, button, a.btn { font:inherit; color:var(--text); }
+    input { background:var(--bg); border:1px solid var(--border); border-radius:8px; padding:9px 11px; outline:none; }
+    input:focus { border-color:var(--accent); }
+    button, a.btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:9px 14px; cursor:pointer; text-decoration:none; font-size:13px; }
+    button.primary, a.btn.primary { background:var(--accent); color:#0d1117; border-color:var(--accent); font-weight:600; }
+    .err { color:var(--danger); font-size:13px; }
+    .row { display:flex; gap:8px; flex-wrap:wrap; }
+  </style>
+</head>
+<body>
+  <form id="pass-gate" class="card gate hidden">
+    <h2>Protected File</h2>
+    <div id="gate-meta" class="meta"></div>
+    <input id="pass-input" type="password" placeholder="Enter passcode" required />
+    <button type="submit" class="primary">Unlock File</button>
+    <div id="pass-err" class="err hidden"></div>
+  </form>
+
+  <div id="viewer" class="card hidden">
+    <div class="head">
+      <div style="min-width:0;flex:1">
+        <h2 id="fname">File</h2>
+        <div id="fmeta" class="meta"></div>
+      </div>
+      <div class="row">
+        <button type="button" id="copy-raw-btn">Copy Direct Link</button>
+        <a id="dl-btn" class="btn primary" href="#">↓ Download</a>
+      </div>
+    </div>
+    <div id="preview" class="preview hidden"></div>
+  </div>
+
+  <div id="loading" class="card gate"><div class="meta">Loading file…</div></div>
+
+  <script>
+  (() => {
+    const token = location.pathname.split("/r/f/")[1]?.split("/")[0] || "";
+    const apiBase = `/api/public/chat/f/${encodeURIComponent(token)}`;
+    const $ = (s) => document.querySelector(s);
+    const fmtSize = (b) => b < 1024 ? `${b} B` : b < 1048576 ? `${(b/1024).toFixed(1)} KB` : `${(b/1048576).toFixed(1)} MB`;
+    let info = null;
+
+    const showErr = (msg) => {
+      $("#loading").innerHTML = `<h2>File unavailable</h2><div class="meta">${msg}</div>`;
+      $("#loading").classList.remove("hidden");
+      $("#viewer").classList.add("hidden");
+      $("#pass-gate").classList.add("hidden");
+    };
+
+    const renderViewer = async () => {
+      $("#loading").classList.add("hidden");
+      $("#pass-gate").classList.add("hidden");
+      $("#viewer").classList.remove("hidden");
+      document.title = info.orig_name || "Shared File";
+      $("#fname").textContent = info.label ? `${info.label} — ${info.orig_name}` : info.orig_name;
+      const parts = [fmtSize(info.size_bytes), info.mime_type];
+      if (info.max_downloads > 0) parts.push(`${info.download_count}/${info.max_downloads} downloads`);
+      if (info.expires_at) parts.push(`expires ${info.expires_at.slice(0, 16).replace("T", " ")}`);
+      $("#fmeta").textContent = parts.join(" · ");
+
+      const rawUrl = `${apiBase}/raw`;
+      const absRaw = `${location.origin}${rawUrl}`;
+      $("#dl-btn").href = `${rawUrl}?dl=1`;
+      $("#copy-raw-btn").onclick = async () => {
+        try { await navigator.clipboard.writeText(absRaw); $("#copy-raw-btn").textContent = "Copied!"; setTimeout(() => ($("#copy-raw-btn").textContent = "Copy Direct Link"), 1500); }
+        catch { prompt("Direct link:", absRaw); }
+      };
+
+      const pv = $("#preview");
+      pv.classList.remove("hidden");
+      if (info.preview_kind === "image") {
+        pv.innerHTML = `<img src="${rawUrl}" alt="" />`;
+      } else if (info.preview_kind === "video") {
+        pv.innerHTML = `<video src="${rawUrl}" controls playsinline preload="metadata"></video>`;
+      } else if (info.preview_kind === "audio") {
+        pv.innerHTML = `<audio src="${rawUrl}" controls preload="metadata"></audio>`;
+      } else if (info.preview_kind === "pdf") {
+        pv.innerHTML = `<iframe src="${rawUrl}"></iframe>`;
+      } else if (info.preview_kind === "text") {
+        const res = await fetch(rawUrl, { credentials: "same-origin" });
+        const txt = (await res.text()).slice(0, 262144);
+        const pre = document.createElement("pre");
+        pre.textContent = txt;
+        pv.innerHTML = "";
+        pv.appendChild(pre);
+      } else {
+        pv.classList.add("hidden");
+      }
+    };
+
+    $("#pass-gate").onsubmit = async (e) => {
+      e.preventDefault();
+      const errEl = $("#pass-err"); errEl.classList.add("hidden");
+      const res = await fetch(`${apiBase}/unlock`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: $("#pass-input").value }),
+        credentials: "same-origin",
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        errEl.textContent = d.error || "Wrong passcode";
+        errEl.classList.remove("hidden");
+        return;
+      }
+      info.unlocked = true;
+      renderViewer();
+    };
+
+    (async () => {
+      const res = await fetch(`${apiBase}/info`, { credentials: "same-origin" });
+      if (!res.ok) { showErr("This link has expired, reached its download limit, or been revoked."); return; }
+      info = await res.json();
+      if (info.needs_pass && !info.unlocked) {
+        $("#loading").classList.add("hidden");
+        $("#gate-meta").textContent = `${info.orig_name} · ${fmtSize(info.size_bytes)}`;
+        $("#pass-gate").classList.remove("hidden");
+        setTimeout(() => $("#pass-input").focus(), 50);
+      } else {
+        renderViewer();
+      }
+    })();
+  })();
+  </script>
+</body>
+</html>

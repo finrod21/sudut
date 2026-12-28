@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d1117" />
+  <title>Profile Card</title>
+  <style>
+    :root { --bg:#0d1117; --surface:#161b22; --surface-2:#21262d; --border:#30363d; --text:#e6edf3; --muted:#8b949e; --accent:#58a6ff; --ok:#3fb950; --warn:#d29922; --danger:#f85149; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); min-height:100dvh; display:flex; justify-content:center; padding:20px 16px; }
+    .hidden { display:none !important; }
+    .wrap { width:min(520px,100%); display:flex; flex-direction:column; gap:14px; }
+    .card { background:var(--surface); border:1px solid var(--border); border-radius:16px; padding:20px; display:flex; flex-direction:column; gap:12px; }
+    h1,h2,h3 { margin:0; }
+    h1 { font-size:24px; }
+    h3 { font-size:15px; }
+    .muted { color:var(--muted); font-size:13px; line-height:1.45; }
+    .bday { display:inline-flex; gap:8px; align-items:center; width:fit-content; padding:5px 11px; border-radius:999px; font-size:12px; background:rgba(88,166,255,.15); color:var(--accent); border:1px solid rgba(88,166,255,.35); font-weight:600; }
+    .kv { display:flex; flex-direction:column; gap:3px; padding:10px 12px; border-radius:10px; background:var(--bg); border:1px solid var(--border); }
+    .kv .k { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+    .kv .v { font-size:14px; white-space:pre-wrap; }
+    .wish { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:11px 12px; border-radius:10px; background:var(--bg); border:1px solid var(--border); }
+    .wish a { color:var(--accent); text-decoration:none; }
+    input, button { font:inherit; color:var(--text); }
+    input { background:var(--bg); border:1px solid var(--border); border-radius:8px; padding:9px 11px; outline:none; }
+    button { background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:7px 12px; cursor:pointer; font-size:13px; }
+    button.primary { background:var(--accent); color:#0d1117; border-color:var(--accent); font-weight:600; }
+    button:disabled { opacity:.5; cursor:not-allowed; }
+    .pill-ok { font-size:11px; color:var(--ok); border:1px solid rgba(63,185,80,.4); background:rgba(63,185,80,.1); padding:3px 9px; border-radius:999px; }
+    .err { color:var(--danger); font-size:13px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <form id="pass-gate" class="card hidden">
+      <h2 id="gate-name">Shared Card</h2>
+      <div class="muted">Enter the passcode to view this card.</div>
+      <input id="pass-input" type="password" placeholder="Passcode" required />
+      <button type="submit" class="primary">Open Card</button>
+      <div id="pass-err" class="err hidden"></div>
+    </form>
+
+    <div id="card-view" class="hidden" style="display:flex;flex-direction:column;gap:14px">
+      <div class="card">
+        <h1 id="disp-name">Friend</h1>
+        <div id="bio" class="muted hidden"></div>
+        <div id="bday-pill" class="bday hidden"></div>
+        <div id="info-grid" style="display:flex;flex-direction:column;gap:8px"></div>
+      </div>
+
+      <div id="wish-card" class="card hidden">
+        <h3>🎁 Gift Wishlist</h3>
+        <div class="muted">Tap Reserve so friends don't accidentally buy the same gift. Your name stays hidden in surprise mode.</div>
+        <div id="wish-list" style="display:flex;flex-direction:column;gap:8px"></div>
+      </div>
+    </div>
+
+    <div id="loading" class="card"><div class="muted">Loading card…</div></div>
+  </div>
+
+  <script>
+  (() => {
+    const token = location.pathname.split("/r/card/")[1]?.split("/")[0] || "";
+    const apiBase = `/api/public/chat/card/${encodeURIComponent(token)}`;
+    const $ = (s) => document.querySelector(s);
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+
+    const daysToBday = (bday) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(bday)) return null;
+      const [, m, d] = bday.split("-").map(Number);
+      const now = new Date();
+      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      let next = new Date(now.getFullYear(), m - 1, d);
+      if (next < today) next = new Date(now.getFullYear() + 1, m - 1, d);
+      return Math.round((next - today) / 86400000);
+    };
+
+    const loadCard = async () => {
+      const res = await fetch(`${apiBase}/info`, { credentials: "same-origin" });
+      if (!res.ok) {
+        $("#loading").innerHTML = `<h2>Card unavailable</h2><div class="muted">Expired or revoked.</div>`;
+        $("#loading").classList.remove("hidden");
+        $("#card-view").classList.add("hidden");
+        $("#pass-gate").classList.add("hidden");
+        return;
+      }
+      const d = await res.json();
+      $("#loading").classList.add("hidden");
+      if (d.needs_pass && !d.unlocked) {
+        $("#gate-name").textContent = d.display_name || "Shared Card";
+        $("#pass-gate").classList.remove("hidden");
+        return;
+      }
+      $("#pass-gate").classList.add("hidden");
+      $("#card-view").classList.remove("hidden");
+      document.title = `${d.display_name}'s Card`;
+      $("#disp-name").textContent = d.display_name;
+      if (d.bio) { $("#bio").textContent = d.bio; $("#bio").classList.remove("hidden"); } else $("#bio").classList.add("hidden");
+      const days = daysToBday(d.birthday || "");
+      if (days !== null) {
+        $("#bday-pill").textContent = days === 0 ? `🎂 Birthday TODAY! (${d.birthday.slice(5)})` : `🎂 ${d.birthday.slice(5)} · in ${days} day${days === 1 ? "" : "s"}`;
+        $("#bday-pill").classList.remove("hidden");
+      } else $("#bday-pill").classList.add("hidden");
+
+      const fields = [
+        ["Likes", d.likes],
+        ["Dislikes", d.dislikes],
+        ["Allergies", d.allergies],
+      ].filter(([, v]) => v);
+      $("#info-grid").innerHTML = fields.map(([k, v]) => `<div class="kv"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join("");
+
+      if (d.show_wishlist) {
+        $("#wish-card").classList.remove("hidden");
+        const items = d.wishlist || [];
+        $("#wish-list").innerHTML = items.length ? items.map((w) => `
+          <div class="wish">
+            <div style="min-width:0;flex:1">
+              <div style="font-weight:600;font-size:14px">${w.url && /^https?:\/\//i.test(w.url) ? `<a href="${esc(w.url)}" target="_blank" rel="noopener noreferrer">${esc(w.title)} ↗</a>` : esc(w.title)}</div>
+              <div class="muted">${[w.price_hint, w.notes].filter(Boolean).map(esc).join(" · ")}</div>
+            </div>
+            ${w.reserved ? `<span class="pill-ok">✓ Reserved</span>` : `<button type="button" class="primary" data-reserve="${w.id}">Reserve</button>`}
+          </div>`).join("") : `<div class="muted">No wishlist items yet.</div>`;
+        document.querySelectorAll("[data-reserve]").forEach((b) => (b.onclick = async () => {
+          const name = prompt("Optional name (kept private in surprise mode):", "") ?? "";
+          b.disabled = true;
+          const rr = await fetch(`${apiBase}/reserve`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
+            body: JSON.stringify({ item_id: Number(b.dataset.reserve), name }),
+          });
+          if (!rr.ok) { const e = await rr.json().catch(() => ({})); alert(e.error || "Could not reserve"); }
+          loadCard();
+        }));
+      } else {
+        $("#wish-card").classList.add("hidden");
+      }
+    };
+
+    $("#pass-gate").onsubmit = async (e) => {
+      e.preventDefault();
+      const errEl = $("#pass-err"); errEl.classList.add("hidden");
+      const res = await fetch(`${apiBase}/unlock`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ password: $("#pass-input").value }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        errEl.textContent = d.error || "Wrong passcode";
+        errEl.classList.remove("hidden");
+        return;
+      }
+      loadCard();
+    };
+    loadCard();
+  })();
+  </script>
+</body>
+</html>
