@@ -102,3 +102,54 @@ func TestPersonDMAndChatRoomLink(t *testing.T) {
 		t.Fatalf("expected person chat_room_id=%d, got %+v", out1.RoomID, got.ChatRoomID)
 	}
 }
+
+func TestChatRoomArchive(t *testing.T) {
+	srv, _ := newTestServer(t, "pass123")
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/auth/login", srv.handleLogin)
+	mux.HandleFunc("/api/chat/rooms/", srv.requireAuth(srv.handleChatRoomShares))
+	cookie := loginCookie(t, mux, "pass123")
+
+	rm, err := srv.store.createChatRoom("Old Stuff")
+	if err != nil {
+		t.Fatalf("createChatRoom: %v", err)
+	}
+	if rm.Archived {
+		t.Fatalf("new room should not be archived")
+	}
+
+	req := httptest.NewRequest(http.MethodPatch, "/api/chat/rooms/"+strconv.FormatInt(rm.ID, 10), strings.NewReader(`{"archived":true}`))
+	req.AddCookie(cookie)
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("archive failed: %d %s", rr.Code, rr.Body.String())
+	}
+	rooms, _ := srv.store.listChatRooms()
+	found := false
+	for _, r := range rooms {
+		if r.ID == rm.ID {
+			found = true
+			if !r.Archived {
+				t.Fatalf("expected room %d to be archived", rm.ID)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("room %d missing from listChatRooms", rm.ID)
+	}
+
+	req2 := httptest.NewRequest(http.MethodPatch, "/api/chat/rooms/"+strconv.FormatInt(rm.ID, 10), strings.NewReader(`{"archived":false}`))
+	req2.AddCookie(cookie)
+	rr2 := httptest.NewRecorder()
+	mux.ServeHTTP(rr2, req2)
+	if rr2.Code != http.StatusOK {
+		t.Fatalf("unarchive failed: %d %s", rr2.Code, rr2.Body.String())
+	}
+	rooms2, _ := srv.store.listChatRooms()
+	for _, r := range rooms2 {
+		if r.ID == rm.ID && r.Archived {
+			t.Fatalf("expected room %d to be unarchived", rm.ID)
+		}
+	}
+}

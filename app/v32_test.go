@@ -40,7 +40,7 @@ func TestV32PushKeysTypingReadGalleryTTLBurn(t *testing.T) {
 	roomA, _ := srv.store.createChatRoom("RoomA")
 	roomB, _ := srv.store.createChatRoom("RoomB")
 	ttl := 3600
-	rm, err := srv.store.updateChatRoomBG(roomA.ID, nil, false, nil, &ttl)
+	rm, err := srv.store.updateChatRoomBG(roomA.ID, nil, false, nil, &ttl, nil)
 	if err != nil || rm.TTLSeconds != 3600 {
 		t.Fatalf("expected ttl=3600, got %+v err=%v", rm, err)
 	}

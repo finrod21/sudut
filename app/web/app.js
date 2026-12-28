@@ -28,6 +28,7 @@
     fileQuery: "",
     pendingAutoCall: null,
     chatRoomId: 0,
+    chatShowArchived: false,
     chatOnlyPinned: false,
     chatQuery: "",
     chatPendingFile: null,
@@ -3384,12 +3385,21 @@
     const bgFileId = settings?.chat_bg_file_id || "";
     const bgDim = settings?.chat_bg_dim || "0.65";
     const bgPublic = settings?.chat_bg_public !== "0";
+    const activeRooms = rooms.filter((r) => !r.archived);
+    const archivedRooms = rooms.filter((r) => r.archived);
+    const selectedRoomObj = rooms.find((r) => r.id === state.chatRoomId);
+    if (selectedRoomObj?.archived) state.chatShowArchived = true;
+    const shownRooms = state.chatShowArchived
+      ? archivedRooms
+      : (activeRooms.length ? activeRooms : rooms);
     if (!rooms.some((r) => r.id === state.chatRoomId)) {
-      state.chatRoomId = rooms.length ? rooms[0].id : 0;
+      const pool = activeRooms.length ? activeRooms : rooms;
+      state.chatRoomId = pool.length ? pool[0].id : 0;
     }
     if (state.chatRoomId) state.chatUnread[state.chatRoomId] = 0;
     updateChatTitleBadge();
     const activeRoom = rooms.find((r) => r.id === state.chatRoomId);
+    const archivedUnread = archivedRooms.reduce((sum, r) => sum + (Number(state.chatUnread[r.id]) || 0), 0);
     const effBgId = activeRoom?.bg_file_id ? String(activeRoom.bg_file_id) : bgFileId;
     const effBgDim = activeRoom?.bg_file_id ? (activeRoom.bg_dim || bgDim) : bgDim;
     const qs = new URLSearchParams({ room_id: String(state.chatRoomId), limit: "100" });
@@ -3414,15 +3424,17 @@
               <button type="button" class="btn xs" id="chat-add-room-desk" title="New room">+ New</button>
             </div>
             <div class="chat-rooms-list">
-              ${rooms.map((r) => `
+              ${shownRooms.map((r) => `
                 <span class="chat-room-chip${r.id === state.chatRoomId ? " active" : ""}" data-room-id="${r.id}" title="${esc(r.name)}">
-                  <span class="chat-room-label">${r.is_peer ? `<span title="Peered Sudut node">🌐</span> ` : ""}#${esc(r.name)}</span>
+                  <span class="chat-room-label">${r.is_peer ? `<span title="Peered Sudut node">🌐</span> ` : ""}${r.archived ? `<span title="Archived">🗄</span> ` : ""}#${esc(r.name)}</span>
                   <span class="chat-room-meta">
                     <span class="muted">(${r.msg_count})</span>
                     ${state.chatUnread[r.id] > 0 ? `<span class="chat-unread">${state.chatUnread[r.id]}</span>` : ""}
                     ${rooms.length > 1 ? `<span class="del-x" data-del-room="${r.id}" title="Delete room">✕</span>` : ""}
                   </span>
                 </span>`).join("")}
+              ${!state.chatShowArchived && archivedRooms.length ? `<button type="button" class="btn xs ghost" id="chat-toggle-archived" style="flex-shrink:0;justify-content:center">🗄 Archived (${archivedRooms.length})${archivedUnread > 0 ? ` <span class="chat-unread">${archivedUnread}</span>` : ""}</button>` : ""}
+              ${state.chatShowArchived ? `<button type="button" class="btn xs ghost" id="chat-toggle-archived" style="flex-shrink:0;justify-content:center">← Active (${activeRooms.length})</button>` : ""}
               <button type="button" class="btn xs" id="chat-add-room" title="New room" style="flex-shrink:0">+</button>
             </div>
           </div>
@@ -3452,6 +3464,7 @@
               <option value="604800"${activeRoom?.ttl_seconds === 604800 ? " selected" : ""}>⏱ 7d</option>
             </select>
             <button type="button" class="btn xs" id="chat-push-btn" title="Lock-screen Web Push notifications">🔔 Push</button>
+            ${activeRoom ? `<button type="button" class="btn xs" id="chat-archive-btn" title="${activeRoom.archived ? "Move back to active rooms" : "Hide this room into Archived"}">${activeRoom.archived ? "↩ Unarchive" : "🗄 Archive"}</button>` : ""}
           </div>
 
           <div class="chat-feed" id="chat-feed">
@@ -3505,7 +3518,7 @@
         if (!hits.length) return `<div class="small muted" style="padding:12px 4px;text-align:center">No rooms match "${esc(q)}"</div>`;
         return hits.map((r) => `
           <button type="button" class="chat-jump-item${r.id === state.chatRoomId ? " active" : ""}" data-jump-room="${r.id}">
-            <span>${r.is_peer ? `<span title="Peered Sudut node">🌐</span> ` : ""}<strong>#${esc(r.name)}</strong> <span class="muted small">(${r.msg_count})</span></span>
+            <span>${r.is_peer ? `<span title="Peered Sudut node">🌐</span> ` : ""}${r.archived ? `<span title="Archived">🗄</span> ` : ""}<strong>#${esc(r.name)}</strong> <span class="muted small">(${r.msg_count})</span></span>
             ${state.chatUnread[r.id] > 0 ? `<span class="chat-unread">${state.chatUnread[r.id]}</span>` : (r.id === state.chatRoomId ? `<span class="small muted">current</span>` : "")}
           </button>`).join("");
       };
@@ -3819,6 +3832,28 @@
           } catch (err) { toast(err.message); }
         };
       });
+    };
+    if ($("#chat-toggle-archived")) $("#chat-toggle-archived").onclick = () => {
+      state.chatShowArchived = !state.chatShowArchived;
+      const pool = state.chatShowArchived ? archivedRooms : activeRooms;
+      if (pool.length && !pool.some((r) => r.id === state.chatRoomId)) {
+        state.chatRoomId = pool[0].id;
+      }
+      renderChat();
+    };
+    if ($("#chat-archive-btn") && activeRoom) $("#chat-archive-btn").onclick = async () => {
+      const nextArchived = !activeRoom.archived;
+      try {
+        await api(`/api/chat/rooms/${activeRoom.id}`, { method: "PATCH", body: { archived: nextArchived } });
+        toast(nextArchived ? `Archived #${activeRoom.name}` : `Unarchived #${activeRoom.name}`);
+        if (nextArchived) {
+          const fallback = activeRooms.find((r) => r.id !== activeRoom.id);
+          if (fallback) { state.chatRoomId = fallback.id; state.chatShowArchived = false; }
+        } else {
+          state.chatShowArchived = false;
+        }
+        renderChat();
+      } catch (err) { toast(err.message); }
     };
     $("#chat-add-room").onclick = promptAddRoom;
     if ($("#chat-add-room-desk")) $("#chat-add-room-desk").onclick = promptAddRoom;

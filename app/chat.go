@@ -25,6 +25,7 @@ type ChatRoom struct {
 	BGFileID    *int64 `json:"bg_file_id,omitempty"`
 	BGDim       string `json:"bg_dim,omitempty"`
 	TTLSeconds  int    `json:"ttl_seconds"`
+	Archived    bool   `json:"archived"`
 	IsPeer      bool   `json:"is_peer"`
 	CreatedAt   string `json:"created_at"`
 }
@@ -159,7 +160,7 @@ func (s *Store) ensureDefaultChatRoom() error {
 
 func (s *Store) listChatRooms() ([]ChatRoom, error) {
 	rows, err := s.db.Query(`
-		SELECT r.id, r.name, r.bg_file_id, r.bg_dim, r.ttl_seconds, r.created_at,
+		SELECT r.id, r.name, r.bg_file_id, r.bg_dim, r.ttl_seconds, r.archived, r.created_at,
 		       COUNT(m.id),
 		       COALESCE((SELECT CASE WHEN cm.burn_after_read = 1 THEN '🔥 Burn message' WHEN cm.body != '' THEN cm.body ELSE COALESCE(f.orig_name, '[media]') END
 		                 FROM chat_messages cm LEFT JOIN files f ON f.id = cm.file_id
@@ -178,10 +179,11 @@ func (s *Store) listChatRooms() ([]ChatRoom, error) {
 	for rows.Next() {
 		var rm ChatRoom
 		var bgID sql.NullInt64
-		var isPeerInt int
-		if err := rows.Scan(&rm.ID, &rm.Name, &bgID, &rm.BGDim, &rm.TTLSeconds, &rm.CreatedAt, &rm.MsgCount, &rm.LastMessage, &rm.LastAt, &isPeerInt); err != nil {
+		var isPeerInt, archivedInt int
+		if err := rows.Scan(&rm.ID, &rm.Name, &bgID, &rm.BGDim, &rm.TTLSeconds, &archivedInt, &rm.CreatedAt, &rm.MsgCount, &rm.LastMessage, &rm.LastAt, &isPeerInt); err != nil {
 			return nil, err
 		}
+		rm.Archived = archivedInt != 0
 		rm.IsPeer = isPeerInt == 1
 		if bgID.Valid {
 			v := bgID.Int64
@@ -246,12 +248,12 @@ func (s *Store) purgeExpiredChatMessages() int {
 	return len(list)
 }
 
-func (s *Store) updateChatRoomBG(roomID int64, bgFileID *int64, clearBG bool, bgDim *string, ttlSeconds *int) (ChatRoom, error) {
+func (s *Store) updateChatRoomBG(roomID int64, bgFileID *int64, clearBG bool, bgDim *string, ttlSeconds *int, archived *bool) (ChatRoom, error) {
 	var curID sql.NullInt64
 	var curDim, name, created string
-	var curTTL int
-	if err := s.db.QueryRow(`SELECT name, bg_file_id, bg_dim, ttl_seconds, created_at FROM chat_rooms WHERE id = ?`, roomID).
-		Scan(&name, &curID, &curDim, &curTTL, &created); err != nil {
+	var curTTL, curArchived int
+	if err := s.db.QueryRow(`SELECT name, bg_file_id, bg_dim, ttl_seconds, archived, created_at FROM chat_rooms WHERE id = ?`, roomID).
+		Scan(&name, &curID, &curDim, &curTTL, &curArchived, &created); err != nil {
 		return ChatRoom{}, err
 	}
 	var dbBG any
@@ -290,10 +292,17 @@ func (s *Store) updateChatRoomBG(roomID int64, bgFileID *int64, clearBG bool, bg
 		}
 		curTTL = v
 	}
-	if _, err := s.db.Exec(`UPDATE chat_rooms SET bg_file_id = ?, bg_dim = ?, ttl_seconds = ? WHERE id = ?`, dbBG, curDim, curTTL, roomID); err != nil {
+	if archived != nil {
+		if *archived {
+			curArchived = 1
+		} else {
+			curArchived = 0
+		}
+	}
+	if _, err := s.db.Exec(`UPDATE chat_rooms SET bg_file_id = ?, bg_dim = ?, ttl_seconds = ?, archived = ? WHERE id = ?`, dbBG, curDim, curTTL, curArchived, roomID); err != nil {
 		return ChatRoom{}, err
 	}
-	rm := ChatRoom{ID: roomID, Name: name, BGDim: curDim, TTLSeconds: curTTL, CreatedAt: created}
+	rm := ChatRoom{ID: roomID, Name: name, BGDim: curDim, TTLSeconds: curTTL, Archived: curArchived != 0, CreatedAt: created}
 	if curID.Valid {
 		v := curID.Int64
 		rm.BGFileID = &v
@@ -843,12 +852,13 @@ func (srv *Server) handleChatRoomByID(w http.ResponseWriter, r *http.Request) {
 			ClearBG    bool    `json:"clear_bg"`
 			BGDim      *string `json:"bg_dim"`
 			TTLSeconds *int    `json:"ttl_seconds"`
+			Archived   *bool   `json:"archived"`
 		}
 		if err := decodeBody(w, r, &body); err != nil {
 			writeErr(w, http.StatusBadRequest, "invalid JSON")
 			return
 		}
-		rm, err := srv.store.updateChatRoomBG(id, body.BGFileID, body.ClearBG, body.BGDim, body.TTLSeconds)
+		rm, err := srv.store.updateChatRoomBG(id, body.BGFileID, body.ClearBG, body.BGDim, body.TTLSeconds, body.Archived)
 		if errors.Is(err, sql.ErrNoRows) {
 			writeErr(w, http.StatusNotFound, "not found")
 			return
@@ -857,7 +867,11 @@ func (srv *Server) handleChatRoomByID(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		liveChat.publish(ChatEvent{Type: "bg_updated", RoomID: id})
+		if body.Archived != nil {
+			liveChat.publish(ChatEvent{Type: "room_created", RoomID: id})
+		} else {
+			liveChat.publish(ChatEvent{Type: "bg_updated", RoomID: id})
+		}
 		writeJSON(w, http.StatusOK, rm)
 		return
 	}

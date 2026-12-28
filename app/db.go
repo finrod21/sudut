@@ -567,6 +567,7 @@ CREATE INDEX IF NOT EXISTS idx_peer_outbox_pending ON peer_outbox(sent_at, next_
 		{"chat_rooms", "bg_file_id", "INTEGER"},
 		{"chat_rooms", "bg_dim", "TEXT NOT NULL DEFAULT '0.65'"},
 		{"chat_rooms", "ttl_seconds", "INTEGER NOT NULL DEFAULT 0"},
+		{"chat_rooms", "archived", "INTEGER NOT NULL DEFAULT 0"},
 	}
 	for _, a := range alters {
 		if err := s.ensureColumn(a[0], a[1], a[2]); err != nil {
