@@ -2225,6 +2225,8 @@ func (srv *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"system":              sys,
 		"backups":             backups,
 		"stats":               stats,
+		"apk_url":             strings.TrimSpace(os.Getenv("PORTAL_APK_URL")),
+		"apk_version":         strings.TrimSpace(os.Getenv("PORTAL_APK_VERSION")),
 	})
 }
 

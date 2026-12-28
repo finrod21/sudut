@@ -4674,6 +4674,41 @@
           </div>
           <div class="small muted" id="exit-ip-result"></div>
         </div>` : ""}`;
+    } else if (st === "about") {
+      const apkHref = safeHref(health.apk_url || "");
+      const apkVer = health.apk_version ? ` v${esc(health.apk_version)}` : "";
+      body = `
+        <div class="card form-stack">
+          <div class="row" style="gap:14px;align-items:center">
+            <img src="/icon-192.png" width="52" height="52" alt="Sudut" style="border-radius:14px;border:1px solid var(--border)" />
+            <div>
+              <h3 style="margin:0">Sudut <span class="badge">v${esc(health.version)}</span></h3>
+              <div class="small muted">A quiet personal space — chat, calls, files, notes, and more.</div>
+            </div>
+          </div>
+          <div class="fact-grid" style="margin-top:4px">
+            <div class="fact-box"><div class="k">Version</div><div class="mono">v${esc(health.version)}</div></div>
+            <div class="fact-box"><div class="k">Uptime</div><div>${fmtUptime(health.uptime_sec)}</div></div>
+            <div class="fact-box"><div class="k">Source</div><div><a class="contact-link" href="https://github.com/finrod21/sudut/releases" target="_blank" rel="noopener noreferrer">Releases ↗</a></div></div>
+          </div>
+        </div>
+        <div class="grid cols-2">
+          <div class="card form-stack">
+            <h3>Web App (PWA)</h3>
+            <p class="small muted" style="margin:0">Install Sudut on your home screen or desktop for full-screen launch and quick access.</p>
+            <div><button type="button" class="btn sm primary" id="about-pwa-install">${state.deferredInstallPrompt ? "Install App" : "How to Install"}</button></div>
+            <div class="small muted hidden" id="about-pwa-hint"></div>
+          </div>
+          <div class="card form-stack">
+            <h3>Android App (.apk)</h3>
+            ${apkHref ? `
+              <p class="small muted" style="margin:0">Direct APK download${apkVer} for Android devices. Enable <em>Install unknown apps</em> if prompted.</p>
+              <div><a class="btn sm primary" href="${esc(apkHref)}" download="sudut.apk">↓ Download Android APK${apkVer}</a></div>
+            ` : `
+              <p class="small muted" style="margin:0">No Android APK is configured on this server yet. Use the Web App (PWA) install option alongside this card.</p>
+            `}
+          </div>
+        </div>`;
     } else {
       body = `
         ${hddBarHTML(health.hdd, hasQuota ? "Workspace Storage" : "Persistent Storage")}
@@ -4734,12 +4769,26 @@
 
     el.innerHTML = `
       <div class="subtabs">
-        ${[["general", "General"], ["security", "Security & Tokens"], ["integrations", "Peers & Sharing"], ["data", "Data & Status"]].map(([k, lbl]) => `<button type="button" class="${st === k ? "active" : ""}" data-st="${k}">${esc(lbl)}</button>`).join("")}
+        ${[["general", "General"], ["security", "Security & Tokens"], ["integrations", "Peers & Sharing"], ["data", "Data & Status"], ["about", "About"]].map(([k, lbl]) => `<button type="button" class="${st === k ? "active" : ""}" data-st="${k}">${esc(lbl)}</button>`).join("")}
       </div>
       ${body}
     `;
 
     $$("[data-st]", el).forEach((b) => (b.onclick = () => { state.settingsTab = b.dataset.st; renderSettings(); }));
+    if ($("#about-pwa-install")) $("#about-pwa-install").onclick = async () => {
+      if (state.deferredInstallPrompt) {
+        state.deferredInstallPrompt.prompt();
+        await state.deferredInstallPrompt.userChoice.catch(() => {});
+        state.deferredInstallPrompt = null;
+        renderSettings();
+      } else {
+        const hint = $("#about-pwa-hint");
+        if (hint) {
+          hint.textContent = "Chrome/Edge: use browser menu → Install app / Add to Home screen. iPhone Safari: Share → Add to Home Screen.";
+          hint.classList.remove("hidden");
+        }
+      }
+    };
     if ($("#set-peers-btn")) $("#set-peers-btn").onclick = () => openPeersModal();
     if ($("#set-invite-btn")) $("#set-invite-btn").onclick = () => openFriendInviteModal();
 
@@ -4879,6 +4928,13 @@
   async function init() {
     if (localStorage.getItem("portal_theme") === "light") document.body.classList.add("light");
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+    window.addEventListener("beforeinstallprompt", (ev) => {
+      ev.preventDefault();
+      state.deferredInstallPrompt = ev;
+    });
+    window.addEventListener("appinstalled", () => {
+      state.deferredInstallPrompt = null;
+    });
 
     $$("[data-tab]").forEach((b) => (b.onclick = () => { $("#global-search").value = ""; switchTab(b.dataset.tab); }));
 
