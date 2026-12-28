@@ -3140,6 +3140,17 @@
 
   // RELAY CHAT (cross-device live SSE + inline image/video/audio/file)
   function linkifyText(txt) {
+    const raw = String(txt || "").trim();
+    const loc = /^📍 Location \((-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)\)(?:\s*±(\d+)m)?\n(https:\/\/maps\.google\.com\/\?q=-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?)$/.exec(raw);
+    if (loc) {
+      const lat = Number(loc[1]);
+      const lng = Number(loc[2]);
+      const href = safeHref(loc[4]);
+      if (href && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+        const sub = `${esc(loc[1])}, ${esc(loc[2])}${loc[3] ? ` · ±${esc(loc[3])}m` : ""}`;
+        return `<a class="chat-loc-card" href="${esc(href)}" target="_blank" rel="noopener noreferrer"><span class="chat-loc-pin">📍</span><span class="chat-loc-info"><strong>Shared location</strong><span>${sub}</span></span><span class="chat-loc-go">Maps ↗</span></a>`;
+      }
+    }
     const escaped = esc(txt || "");
     return escaped.replace(/https?:\/\/[^\s<>"']+/g, (u) => {
       const href = safeHref(u);
@@ -3300,6 +3311,7 @@
           <div class="chat-composer-row">
             <button type="button" class="btn sm" id="chat-attach-btn" title="Attach image, video, audio, or file">📎</button>
             <button type="button" class="btn sm" id="chat-mic-btn" title="Record voice note">🎙</button>
+            <button type="button" class="btn sm" id="chat-loc-btn" title="Share current location (Google Maps)">📍</button>
             <button type="button" class="btn sm${state.chatBurnMode ? " burn-on" : ""}" id="chat-burn-btn" title="Burn after reading">🔥</button>
             <input type="file" id="chat-file-input" class="hidden" />
             <textarea id="chat-text-input" rows="1" placeholder="Message…"></textarea>
@@ -3377,6 +3389,43 @@
     $("#chat-burn-btn").onclick = () => {
       state.chatBurnMode = !state.chatBurnMode;
       $("#chat-burn-btn").classList.toggle("burn-on", state.chatBurnMode);
+    };
+    $("#chat-loc-btn").onclick = () => {
+      const btn = $("#chat-loc-btn");
+      if (!navigator.geolocation) { toast("Location isn't supported in this browser."); return; }
+      if (window.isSecureContext === false) { toast("Location requires HTTPS."); return; }
+      btn.disabled = true;
+      btn.textContent = "⏳";
+      navigator.geolocation.getCurrentPosition(
+        async (pos) => {
+          try {
+            const lat = pos.coords.latitude.toFixed(6);
+            const lng = pos.coords.longitude.toFixed(6);
+            const acc = Number.isFinite(pos.coords.accuracy) && pos.coords.accuracy > 0 ? Math.round(pos.coords.accuracy) : 0;
+            const body = `📍 Location (${lat}, ${lng})${acc ? ` ±${acc}m` : ""}\nhttps://maps.google.com/?q=${lat},${lng}`;
+            await api("/api/chat/messages", {
+              method: "POST",
+              body: { room_id: state.chatRoomId, sender: state.chatSender || "Me", body, reply_to_id: state.chatReplyTo ? state.chatReplyTo.id : null, burn_after_read: state.chatBurnMode },
+            });
+            setReplyTo(null);
+            state.chatBurnMode = false;
+            $("#chat-burn-btn")?.classList.remove("burn-on");
+          } catch (err) {
+            toast(err.message || "Failed to send location.");
+          } finally {
+            btn.disabled = false;
+            btn.textContent = "📍";
+          }
+        },
+        (err) => {
+          btn.disabled = false;
+          btn.textContent = "📍";
+          if (err?.code === 1) toast("Location permission denied.");
+          else if (err?.code === 3) toast("Location request timed out.");
+          else toast("Couldn't get current location.");
+        },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+      );
     };
     $("#chat-call-btn").onclick = () => getCallUI()?.startCall(false);
     $("#chat-vid-btn").onclick = () => getCallUI()?.startCall(true);

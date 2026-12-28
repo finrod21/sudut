@@ -40,6 +40,13 @@
     .meta { font-size:10.5px; color:var(--muted); display:flex; gap:5px; align-items:center; }
     .txt { white-space:pre-wrap; font-size:14px; line-height:1.4; }
     .txt a { color:var(--accent); }
+    .txt a.loc-card { display:inline-flex; align-items:center; gap:10px; padding:8px 11px; border-radius:10px; background:var(--surface); border:1px solid var(--border); color:var(--text); text-decoration:none; white-space:normal; max-width:100%; }
+    .txt a.loc-card:hover { border-color:var(--accent); }
+    .loc-pin { font-size:20px; line-height:1; flex-shrink:0; }
+    .loc-info { display:flex; flex-direction:column; gap:1px; min-width:0; }
+    .loc-info strong { font-size:13px; color:var(--text); }
+    .loc-info span { font-size:11px; color:var(--muted); font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
+    .loc-go { font-size:11.5px; font-weight:600; color:var(--accent); flex-shrink:0; margin-left:4px; }
     img.media { max-width:100%; max-height:300px; border-radius:8px; cursor:zoom-in; }
     video.media { max-width:100%; max-height:300px; border-radius:8px; background:#000; }
     audio.media { width:100%; min-width:210px; }
@@ -82,7 +89,8 @@
       .bubble { padding:6px 9px; gap:3px; border-radius:11px; }
       .msg-tools { display:none; }
       .row.show-acts .msg-tools { display:flex; }
-      .comp-row button { padding:6px 7px; font-size:14px; }
+      .comp-row { gap:3px; }
+      .comp-row button { padding:6px 6px; font-size:13.5px; }
     }
     .gal-ov { position:fixed; inset:0; background:rgba(0,0,0,.85); z-index:70; display:flex; align-items:center; justify-content:center; padding:16px; }
     .gal-card { width:min(720px,100%); max-height:85vh; background:var(--surface); border:1px solid var(--border); border-radius:14px; padding:14px; display:flex; flex-direction:column; gap:10px; overflow:hidden; }
@@ -142,6 +150,7 @@
       <div class="comp-row">
         <button type="button" id="attach-btn" class="hidden" title="Attach image or file">📎</button>
         <button type="button" id="mic-btn" class="hidden" title="Record voice note">🎙</button>
+        <button type="button" id="loc-btn" title="Share current location (Google Maps)">📍</button>
         <button type="button" id="burn-btn" title="Burn after reading">🔥</button>
         <input type="file" id="file-in" class="hidden" />
         <textarea id="msg-in" rows="1" placeholder="Type a message…"></textarea>
@@ -202,7 +211,18 @@
     };
     const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
     const fmtSize = (b) => b < 1024 ? `${b} B` : b < 1048576 ? `${(b/1024).toFixed(1)} KB` : `${(b/1048576).toFixed(1)} MB`;
-    const linkify = (s) => esc(s).replace(/https?:\/\/[^\s<>"']+/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
+    const linkify = (s) => {
+      const raw = String(s || "").trim();
+      const loc = /^📍 Location \((-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)\)(?:\s*±(\d+)m)?\n(https:\/\/maps\.google\.com\/\?q=-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?)$/.exec(raw);
+      if (loc) {
+        const lat = Number(loc[1]), lng = Number(loc[2]);
+        if (lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+          const sub = `${esc(loc[1])}, ${esc(loc[2])}${loc[3] ? ` · ±${esc(loc[3])}m` : ""}`;
+          return `<a class="loc-card" href="${esc(loc[4])}" target="_blank" rel="noopener noreferrer"><span class="loc-pin">📍</span><span class="loc-info"><strong>Shared location</strong><span>${sub}</span></span><span class="loc-go">Maps ↗</span></a>`;
+        }
+      }
+      return esc(s).replace(/https?:\/\/[^\s<>"']+/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
+    };
 
     let info = null;
     let pendingFile = null;
@@ -458,6 +478,37 @@
       $("#burn-btn").onclick = () => {
         burnMode = !burnMode;
         $("#burn-btn").classList.toggle("burn-on", burnMode);
+      };
+      $("#loc-btn").onclick = () => {
+        const btn = $("#loc-btn");
+        if (!navigator.geolocation) { alert("Location isn't supported in this browser."); return; }
+        if (window.isSecureContext === false) { alert("Location requires HTTPS."); return; }
+        btn.disabled = true; btn.textContent = "⏳";
+        navigator.geolocation.getCurrentPosition(
+          async (pos) => {
+            try {
+              const lat = pos.coords.latitude.toFixed(6);
+              const lng = pos.coords.longitude.toFixed(6);
+              const acc = Number.isFinite(pos.coords.accuracy) && pos.coords.accuracy > 0 ? Math.round(pos.coords.accuracy) : 0;
+              const body = `📍 Location (${lat}, ${lng})${acc ? ` ±${acc}m` : ""}\nhttps://maps.google.com/?q=${lat},${lng}`;
+              const res = await fetch(`${apiBase}/messages`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sender: nick, body, reply_to_id: replyTo ? replyTo.id : null, burn_after_read: burnMode }), credentials: "same-origin" });
+              if (!res.ok) { const d = await res.json().catch(() => ({})); alert(d.error || `Error ${res.status}`); return; }
+              setReply(null);
+              burnMode = false; $("#burn-btn").classList.remove("burn-on");
+            } catch {
+              alert("Failed to send location.");
+            } finally {
+              btn.disabled = false; btn.textContent = "📍";
+            }
+          },
+          (err) => {
+            btn.disabled = false; btn.textContent = "📍";
+            if (err?.code === 1) alert("Location permission denied.");
+            else if (err?.code === 3) alert("Location request timed out.");
+            else alert("Couldn't get current location.");
+          },
+          { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+        );
       };
       const sendRead = () => {
         const last = lastMsgs[lastMsgs.length - 1];
