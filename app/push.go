@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"log"
 	"net/http"
 	"strings"
@@ -166,14 +167,29 @@ func (srv *Server) sendPushSync(title, body, url string) int {
 			log.Printf("webpush send err: %v", err)
 			continue
 		}
-		_ = resp.Body.Close()
 		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone {
+			_ = resp.Body.Close()
+			log.Printf("webpush HTTP %d — removing stale subscription", resp.StatusCode)
 			_, _ = srv.store.db.Exec(`DELETE FROM push_subs WHERE endpoint = ?`, sr.ep)
 			continue
 		}
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			_ = resp.Body.Close()
 			sent++
+			continue
 		}
+		errSnippet, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
+		_ = resp.Body.Close()
+		host := sr.ep
+		if idx := strings.Index(host, "://"); idx >= 0 {
+			rest := host[idx+3:]
+			if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+				host = rest[:slash]
+			} else {
+				host = rest
+			}
+		}
+		log.Printf("webpush HTTP %d from %s: %s", resp.StatusCode, host, strings.TrimSpace(string(errSnippet)))
 	}
 	return sent
 }

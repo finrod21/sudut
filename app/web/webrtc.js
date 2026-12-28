@@ -41,6 +41,7 @@ window.PortalCall = (() => {
     let facing = "user";
     let timer = null;
     let ringTimeout = null;
+    let disconnectTimer = null;
     let startAt = 0;
     let ringEl = null;
     let uiEl = null;
@@ -106,6 +107,7 @@ window.PortalCall = (() => {
       if (sendHangup && callId) send({ kind: "hangup" });
       clearInterval(timer); timer = null;
       clearTimeout(ringTimeout); ringTimeout = null;
+      clearTimeout(disconnectTimer); disconnectTimer = null;
       startAt = 0;
       if (ringEl) { ringEl.remove(); ringEl = null; }
       if (uiEl) { uiEl.remove(); uiEl = null; }
@@ -171,6 +173,7 @@ window.PortalCall = (() => {
     function markConnected() {
       stopBeep();
       clearTimeout(ringTimeout); ringTimeout = null;
+      clearTimeout(disconnectTimer); disconnectTimer = null;
       if (timer) return;
       startAt = Date.now();
       const tick = () => {
@@ -231,14 +234,30 @@ window.PortalCall = (() => {
       };
       pc.onconnectionstatechange = () => {
         if (!pc) return;
-        if (pc.connectionState === "connected") markConnected();
-        if (pc.connectionState === "failed") {
+        if (pc.connectionState === "connected") {
+          clearTimeout(disconnectTimer); disconnectTimer = null;
+          markConnected();
+        } else if (pc.connectionState === "failed") {
+          clearTimeout(disconnectTimer); disconnectTimer = null;
           toast(hasTurn
             ? "Call connection failed — check network/TURN reachability."
             : "Call failed — no TURN relay configured (required behind CGNAT/mobile NAT).");
           cleanup(true);
+        } else if (pc.connectionState === "disconnected") {
+          if (!disconnectTimer) {
+            toast("Connection unstable — reconnecting…");
+            disconnectTimer = setTimeout(() => {
+              disconnectTimer = null;
+              if (pc && pc.connectionState === "disconnected") {
+                toast("Call disconnected");
+                cleanup(false);
+              }
+            }, 6000);
+          }
+        } else if (pc.connectionState === "closed") {
+          clearTimeout(disconnectTimer); disconnectTimer = null;
+          cleanup(false);
         }
-        if (pc.connectionState === "disconnected" || pc.connectionState === "closed") cleanup(false);
       };
     }
 
@@ -357,7 +376,7 @@ window.PortalCall = (() => {
               pendingOffer = null;
             }
           } catch (err) {
-            toast("Mic/camera denied or unavailable");
+            toast(`Mic/camera error: ${err?.name || err?.message || "unavailable"}`);
             cleanup(true);
           }
         };
@@ -381,8 +400,8 @@ window.PortalCall = (() => {
           const offer = await pc.createOffer();
           await pc.setLocalDescription(offer);
           await send({ kind: "offer", sdp: pc.localDescription });
-        } catch {
-          toast("Mic/camera denied or unavailable");
+        } catch (err) {
+          toast(`Mic/camera error: ${err?.name || err?.message || "unavailable"}`);
           cleanup(true);
         }
       } else if (sig.kind === "offer") {
