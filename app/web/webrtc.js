@@ -48,50 +48,40 @@ window.PortalCall = (() => {
     let pendingOffer = null;
     let pendingICE = [];
     let ringBeep = null;
+    let ringAudio = null;
 
     const myName = () => String(opts.getActor() || "Me").trim();
     const fmtDur = (sec) => `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
 
-    function startBeep() {
+    function startBeep(mode = "call") {
       stopBeep();
       const isAndroid = /Android/i.test(navigator.userAgent || "");
-      let ctx = null;
-      const playChime = () => {
-        if (isAndroid) return;
+      const mutedRing = (() => {
+        try { return localStorage.getItem("sudut_ring_mute") === "1"; } catch { return false; }
+      })();
+      if (!isAndroid && !mutedRing) {
         try {
-          const AC = window.AudioContext || window.webkitAudioContext;
-          if (!AC) return;
-          if (!ctx) ctx = new AC();
-          if (ctx.state === "suspended") ctx.resume().catch(() => {});
-          const now = ctx.currentTime;
-          [0, 0.22].forEach((offset, idx) => {
-            const osc = ctx.createOscillator();
-            const gain = ctx.createGain();
-            osc.type = "sine";
-            osc.frequency.value = idx === 0 ? 660 : 880;
-            gain.gain.setValueAtTime(0.001, now + offset);
-            gain.gain.exponentialRampToValueAtTime(0.09, now + offset + 0.02);
-            gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.18);
-            osc.connect(gain);
-            gain.connect(ctx.destination);
-            osc.start(now + offset);
-            osc.stop(now + offset + 0.2);
-          });
+          const src = mode === "alert" ? "/ring-alert.mp3" : "/ring-call.mp3";
+          ringAudio = new Audio(src);
+          ringAudio.loop = true;
+          ringAudio.volume = mode === "alert" ? 0.85 : 0.65;
+          ringAudio.play().catch(() => {});
         } catch {}
-      };
-      // Use vibration on Android to avoid Android 12 AAudio/AudioTrack crashes during WebRTC calls
+      }
+      // Keep Android vibration-only to avoid Android 12 AAudio/AudioTrack crashes during WebRTC calls
       const pulse = () => {
         try {
-          if (navigator.vibrate) navigator.vibrate([220, 120, 220]);
+          if (navigator.vibrate) navigator.vibrate(mode === "alert" ? [280, 100, 280] : [220, 120, 220]);
         } catch {}
-        playChime();
       };
       pulse();
-      ringBeep = setInterval(pulse, 2000);
-      ringBeep._ctx = ctx;
+      ringBeep = setInterval(pulse, mode === "alert" ? 1600 : 2600);
     }
     function stopBeep() {
-      if (ringBeep && ringBeep._ctx) { try { ringBeep._ctx.close(); } catch {} }
+      if (ringAudio) {
+        try { ringAudio.pause(); ringAudio.currentTime = 0; } catch {}
+        ringAudio = null;
+      }
       clearInterval(ringBeep); ringBeep = null;
       try {
         if (navigator.vibrate) navigator.vibrate(0);
@@ -293,7 +283,7 @@ window.PortalCall = (() => {
       if (sig.kind === "ring" && sig.alert) {
         const alertTitle = sig.title || "Urgent alert";
         const alertSender = ev.actor || "Agent";
-        startBeep();
+        startBeep("alert");
         if (ringEl) ringEl.remove();
         ringEl = document.createElement("div");
         ringEl.className = "pcall-ring";
@@ -345,7 +335,7 @@ window.PortalCall = (() => {
         callId = sig.call_id;
         isVideo = !!sig.video;
         peerName = ev.actor || "Friend";
-        startBeep();
+        startBeep("call");
         if (ringEl) ringEl.remove();
         ringEl = document.createElement("div");
         ringEl.className = "pcall-ring";

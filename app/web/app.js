@@ -4644,12 +4644,23 @@
             </div>
           </div>
         </div>
-        <div class="card form-stack">
-          <h3>Import Contacts (vCard <code>.vcf</code>)</h3>
-          <p class="small muted" style="margin:0">Export contacts from Android or iPhone as a <code>.vcf</code> file and import them straight into People.</p>
-          <div class="row">
-            <input type="file" id="vcf-input" accept=".vcf,text/vcard" style="flex:1" />
-            <button id="vcf-btn" class="btn primary sm">Import Contacts</button>
+        <div class="grid cols-2">
+          <div class="card form-stack">
+            <h3>Ringtone &amp; Alert Sounds</h3>
+            <p class="small muted" style="margin:0">Distinct custom chimes for incoming calls and urgent distress alerts (desktop &amp; web).</p>
+            <div class="row" style="gap:8px;flex-wrap:wrap">
+              <button type="button" class="btn sm" id="preview-call-ring">▶ Call tone</button>
+              <button type="button" class="btn sm" id="preview-alert-ring">▶ Alert tone</button>
+            </div>
+            <label class="check-label small"><input type="checkbox" id="mute-ring-cb"${localStorage.getItem("sudut_ring_mute") === "1" ? " checked" : ""} /> Mute incoming ringtones</label>
+          </div>
+          <div class="card form-stack">
+            <h3>Import Contacts (vCard <code>.vcf</code>)</h3>
+            <p class="small muted" style="margin:0">Export contacts from Android or iPhone as a <code>.vcf</code> file and import them straight into People.</p>
+            <div class="row">
+              <input type="file" id="vcf-input" accept=".vcf,text/vcard" style="flex:1" />
+              <button id="vcf-btn" class="btn primary sm">Import Contacts</button>
+            </div>
           </div>
         </div>`;
     } else if (st === "security") {
@@ -4836,6 +4847,12 @@
       }
     };
     if ($("#set-peers-btn")) $("#set-peers-btn").onclick = () => openPeersModal();
+    if ($("#preview-call-ring")) $("#preview-call-ring").onclick = () => { const a = new Audio("/ring-call.mp3"); a.volume = 0.65; a.play().catch(() => toast("Audio playback blocked by browser")); };
+    if ($("#preview-alert-ring")) $("#preview-alert-ring").onclick = () => { const a = new Audio("/ring-alert.mp3"); a.volume = 0.85; a.play().catch(() => toast("Audio playback blocked by browser")); };
+    if ($("#mute-ring-cb")) $("#mute-ring-cb").onchange = (e) => {
+      localStorage.setItem("sudut_ring_mute", e.target.checked ? "1" : "0");
+      toast(e.target.checked ? "Ringtones muted" : "Ringtones enabled");
+    };
     if ($("#set-invite-btn")) $("#set-invite-btn").onclick = () => openFriendInviteModal();
 
     $$("[data-exit-mode]", el).forEach((b) => (b.onclick = async () => {
