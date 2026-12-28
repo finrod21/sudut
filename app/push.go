@@ -141,9 +141,24 @@ func (srv *Server) sendPushSync(title, body, url string) int {
 	if len(subs) == 0 {
 		return 0
 	}
+	if tr := []rune(title); len(tr) > 80 {
+		title = string(tr[:80]) + "…"
+	}
+	if br := []rune(body); len(br) > 240 {
+		body = string(br[:240]) + "…"
+	}
 	msgBytes, err := json.Marshal(pushPayload{Title: title, Body: body, URL: url})
 	if err != nil {
 		return 0
+	}
+	// Keep RecordSize <= 2048 so base64-encoded ciphertext stays well under
+	// Mozilla Autopush's constrained-device limit (default 4096 causes HTTP 413).
+	recordSize := uint32(len(msgBytes) + 128)
+	if recordSize < 512 {
+		recordSize = 512
+	}
+	if recordSize > 2048 {
+		recordSize = 2048
 	}
 	client := &http.Client{Timeout: 8 * time.Second}
 	subscriber := "mailto:admin@localhost"
@@ -160,6 +175,8 @@ func (srv *Server) sendPushSync(title, body, url string) int {
 			Subscriber:      subscriber,
 			VAPIDPublicKey:  pub,
 			VAPIDPrivateKey: priv,
+			RecordSize:      recordSize,
+			Urgency:         webpush.UrgencyHigh,
 			TTL:             300,
 			HTTPClient:      client,
 		})
