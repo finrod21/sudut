@@ -46,7 +46,6 @@ window.PortalCall = (() => {
     let uiEl = null;
     let pendingOffer = null;
     let pendingICE = [];
-    let audioCtx = null;
     let ringBeep = null;
 
     const myName = () => String(opts.getActor() || "Me").trim();
@@ -54,22 +53,20 @@ window.PortalCall = (() => {
 
     function startBeep() {
       stopBeep();
-      try {
-        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-        const beep = () => {
-          if (!audioCtx) return;
-          const o = audioCtx.createOscillator(), g = audioCtx.createGain();
-          o.type = "sine"; o.frequency.value = 520; g.gain.value = 0.06;
-          o.connect(g); g.connect(audioCtx.destination);
-          o.start(); setTimeout(() => { try { o.stop(); } catch {} }, 260);
-        };
-        beep();
-        ringBeep = setInterval(beep, 1600);
-      } catch {}
+      // Use vibration instead of WebAudio AudioContext to avoid Android 12 AAudio/AudioTrack crashes during WebRTC calls
+      const pulse = () => {
+        try {
+          if (navigator.vibrate) navigator.vibrate([220, 120, 220]);
+        } catch {}
+      };
+      pulse();
+      ringBeep = setInterval(pulse, 1800);
     }
     function stopBeep() {
       clearInterval(ringBeep); ringBeep = null;
-      if (audioCtx) { try { audioCtx.close(); } catch {} audioCtx = null; }
+      try {
+        if (navigator.vibrate) navigator.vibrate(0);
+      } catch {}
     }
 
     function send(payload) {

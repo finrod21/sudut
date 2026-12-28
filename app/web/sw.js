@@ -1,4 +1,4 @@
-const CACHE = "sudut-shell-v30";
+const CACHE = "sudut-shell-v31";
 const SHELL = ["/", "/style.css", "/app.js", "/manifest.json", "/icon.svg"];
 
 self.addEventListener("install", (e) => {
