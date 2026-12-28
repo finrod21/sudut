@@ -142,6 +142,7 @@ func (srv *Server) handleChatRoomAlert(w http.ResponseWriter, r *http.Request, r
 		return
 	}
 	liveChat.publish(ChatEvent{Type: "message_created", RoomID: roomID, ID: msg.ID, Message: &msg})
+	srv.enqueuePeerMessage(msg)
 
 	pushTitle := prefix + " " + sender
 	pushBody := body
@@ -182,6 +183,7 @@ func (srv *Server) handleChatRoomAlert(w http.ResponseWriter, r *http.Request, r
 				Actor:  sender,
 				Signal: sigBytes,
 			})
+			go srv.relayPeerCallSignal(roomID, sender, sigBytes)
 		}
 	}
 

@@ -949,6 +949,13 @@ func (srv *Server) handlePublicPeerAPI(w http.ResponseWriter, r *http.Request) {
 			if sender == "" {
 				sender = rec.Name
 			}
+			if sp.Alert {
+				// Sender's local msg_id does not map to the receiver's database.
+				sp.MsgID = 0
+				if b, err := json.Marshal(sp); err == nil {
+					ev.Signal = b
+				}
+			}
 			liveChat.publish(ChatEvent{
 				Type:   "call_signal",
 				RoomID: *rec.RoomID,
@@ -956,11 +963,20 @@ func (srv *Server) handlePublicPeerAPI(w http.ResponseWriter, r *http.Request) {
 				Signal: ev.Signal,
 			})
 			if sp.Kind == "ring" {
-				mode := "voice"
-				if sp.Video {
-					mode = "video"
+				if sp.Alert {
+					pushTitle := alertBadgePrefix(normalizeAlertSeverity(sp.Severity)) + " " + sender
+					pushBody := strings.TrimSpace(sp.Title)
+					if pushBody == "" {
+						pushBody = "Urgent alert (Peer)"
+					}
+					srv.sendPushAsync(pushTitle, pushBody, "/?tab=chat&room="+strconv.FormatInt(*rec.RoomID, 10))
+				} else {
+					mode := "voice"
+					if sp.Video {
+						mode = "video"
+					}
+					srv.sendPushAsync("📞 "+sender+" is calling…", "Incoming "+mode+" call (Peer)", "/?tab=chat&room="+strconv.FormatInt(*rec.RoomID, 10))
 				}
-				srv.sendPushAsync("📞 "+sender+" is calling…", "Incoming "+mode+" call (Peer)", "/?tab=chat&room="+strconv.FormatInt(*rec.RoomID, 10))
 			}
 			writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		case "message":

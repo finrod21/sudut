@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -116,5 +117,98 @@ func TestBotAlertAndRingCooldown(t *testing.T) {
 	msgs, _ := srv.store.listChatMessages(room.ID, "", false, 0, 20)
 	if len(msgs) != 3 {
 		t.Fatalf("expected 3 alert messages saved, got %d", len(msgs))
+	}
+}
+
+func TestBotAlertPeerRelay(t *testing.T) {
+	resetAlertCooldowns()
+	t.Setenv("PORTAL_ALERT_RING_COOLDOWN_SEC", "30")
+
+	srvA, _ := newPeerHTTPNode(t, "Demo")
+	srvB, _ := newPeerHTTPNode(t, "Dhany")
+
+	// Pair A -> B
+	rrInv := httptest.NewRecorder()
+	srvA.handlePeerInvite(rrInv, httptest.NewRequest(http.MethodPost, "/api/peers/invite", strings.NewReader(`{}`)))
+	var inv struct {
+		PairCode string `json:"pair_code"`
+	}
+	if err := json.Unmarshal(rrInv.Body.Bytes(), &inv); err != nil || inv.PairCode == "" {
+		t.Fatalf("invite failed: %d %s", rrInv.Code, rrInv.Body.String())
+	}
+	pairBody, _ := json.Marshal(map[string]string{"pair_code": inv.PairCode})
+	rrPair := httptest.NewRecorder()
+	srvB.handlePeerPair(rrPair, httptest.NewRequest(http.MethodPost, "/api/peers/pair", bytes.NewReader(pairBody)))
+	if rrPair.Code != http.StatusCreated {
+		t.Fatalf("pair failed: %d %s", rrPair.Code, rrPair.Body.String())
+	}
+
+	peersA, _ := srvA.store.listPeers()
+	peersB, _ := srvB.store.listPeers()
+	if len(peersA) != 1 || len(peersB) != 1 || peersA[0].RoomID == nil || peersB[0].RoomID == nil {
+		t.Fatalf("expected 1 paired room on each node")
+	}
+	roomA := *peersA[0].RoomID
+	roomB := *peersB[0].RoomID
+
+	_, rawTok, err := srvA.store.createAPIToken("AI-Agent")
+	if err != nil {
+		t.Fatalf("create token: %v", err)
+	}
+
+	ch := liveChat.subscribe()
+	defer liveChat.unsubscribe(ch)
+
+	muxA := http.NewServeMux()
+	muxA.HandleFunc("/api/chat/rooms/", srvA.requireAuth(srvA.handleChatRoomShares))
+
+	reqBody := `{"sender":"Demo AI","title":"Urgent ping","body":"Check server","severity":"urgent"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/chat/rooms/"+strconv.FormatInt(roomA, 10)+"/alert", strings.NewReader(reqBody))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+rawTok)
+	rr := httptest.NewRecorder()
+	muxA.ServeHTTP(rr, req)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("alert on A failed: %d %s", rr.Code, rr.Body.String())
+	}
+
+	gotPeerRing := false
+	deadline := time.After(3 * time.Second)
+	for !gotPeerRing {
+		select {
+		case raw := <-ch:
+			var ev ChatEvent
+			if err := json.Unmarshal(raw, &ev); err != nil {
+				continue
+			}
+			if ev.RoomID != roomB || ev.Type != "call_signal" || ev.Actor != "Demo AI" {
+				continue
+			}
+			var sig callSignalPayload
+			_ = json.Unmarshal(ev.Signal, &sig)
+			if sig.Kind == "ring" && sig.Alert && sig.Severity == "urgent" && sig.Title == "Urgent ping" && sig.MsgID == 0 {
+				gotPeerRing = true
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for relayed peer alert ring on B")
+		}
+	}
+	msgDeadline := time.Now().Add(3 * time.Second)
+	gotPeerMsg := false
+	for time.Now().Before(msgDeadline) {
+		msgsB, _ := srvB.store.listChatMessages(roomB, "", false, 0, 10)
+		for _, m := range msgsB {
+			if m.Sender == "Demo AI" && strings.Contains(m.Body, "[URGENT] Urgent ping") {
+				gotPeerMsg = true
+				break
+			}
+		}
+		if gotPeerMsg {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !gotPeerMsg {
+		t.Fatalf("expected relayed alert message in node B DB")
 	}
 }
