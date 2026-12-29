@@ -599,6 +599,7 @@ CREATE INDEX IF NOT EXISTS idx_peer_outbox_pending ON peer_outbox(sent_at, next_
 		{"notes", "created_by", "TEXT NOT NULL DEFAULT ''"},
 		{"tasks", "created_by", "TEXT NOT NULL DEFAULT ''"},
 		{"money_tx", "created_by", "TEXT NOT NULL DEFAULT ''"},
+		{"files", "folder", "TEXT NOT NULL DEFAULT ''"},
 	}
 	for _, a := range alters {
 		if err := s.ensureColumn(a[0], a[1], a[2]); err != nil {

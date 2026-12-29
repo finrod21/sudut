@@ -73,8 +73,9 @@ type FileItem struct {
 	StoredName string `json:"-"`
 	MimeType   string `json:"mime_type"`
 	SizeBytes  int64  `json:"size_bytes"`
-	EntityType string `json:"entity_type"` // inbox, person, note, clip
+	EntityType string `json:"entity_type"` // inbox, person, note, clip, chat
 	EntityID   int64  `json:"entity_id"`
+	Folder     string `json:"folder"`
 	Notes      string `json:"notes"`
 	CreatedAt  string `json:"created_at"`
 }
@@ -612,20 +613,40 @@ func (s *Store) deleteHabit(id int64) error {
 
 // Files
 
+func cleanFolderPath(raw string) string {
+	s := strings.ReplaceAll(strings.TrimSpace(raw), "\\", "/")
+	var parts []string
+	for _, seg := range strings.Split(s, "/") {
+		seg = strings.TrimSpace(seg)
+		if seg == "" || seg == "." || seg == ".." {
+			continue
+		}
+		if len(seg) > 48 {
+			seg = seg[:48]
+		}
+		parts = append(parts, seg)
+	}
+	out := strings.Join(parts, "/")
+	if len(out) > 120 {
+		out = out[:120]
+	}
+	return out
+}
+
 func (s *Store) listFiles(entityType string, entityID int64) ([]FileItem, error) {
 	var rows *sql.Rows
 	var err error
 	if entityType != "" && entityID > 0 {
 		rows, err = s.db.Query(`
-			SELECT id, orig_name, stored_name, mime_type, size_bytes, entity_type, entity_id, notes, created_at
+			SELECT id, orig_name, stored_name, mime_type, size_bytes, entity_type, entity_id, folder, notes, created_at
 			FROM files WHERE entity_type=? AND entity_id=? ORDER BY id DESC`, entityType, entityID)
 	} else if entityType != "" {
 		rows, err = s.db.Query(`
-			SELECT id, orig_name, stored_name, mime_type, size_bytes, entity_type, entity_id, notes, created_at
+			SELECT id, orig_name, stored_name, mime_type, size_bytes, entity_type, entity_id, folder, notes, created_at
 			FROM files WHERE entity_type=? ORDER BY id DESC LIMIT 300`, entityType)
 	} else {
 		rows, err = s.db.Query(`
-			SELECT id, orig_name, stored_name, mime_type, size_bytes, entity_type, entity_id, notes, created_at
+			SELECT id, orig_name, stored_name, mime_type, size_bytes, entity_type, entity_id, folder, notes, created_at
 			FROM files ORDER BY id DESC LIMIT 300`)
 	}
 	if err != nil {
@@ -635,7 +656,7 @@ func (s *Store) listFiles(entityType string, entityID int64) ([]FileItem, error)
 	out := []FileItem{}
 	for rows.Next() {
 		var f FileItem
-		if err := rows.Scan(&f.ID, &f.OrigName, &f.StoredName, &f.MimeType, &f.SizeBytes, &f.EntityType, &f.EntityID, &f.Notes, &f.CreatedAt); err != nil {
+		if err := rows.Scan(&f.ID, &f.OrigName, &f.StoredName, &f.MimeType, &f.SizeBytes, &f.EntityType, &f.EntityID, &f.Folder, &f.Notes, &f.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, f)
@@ -646,10 +667,45 @@ func (s *Store) listFiles(entityType string, entityID int64) ([]FileItem, error)
 func (s *Store) getFile(id int64) (FileItem, error) {
 	var f FileItem
 	err := s.db.QueryRow(`
-		SELECT id, orig_name, stored_name, mime_type, size_bytes, entity_type, entity_id, notes, created_at
+		SELECT id, orig_name, stored_name, mime_type, size_bytes, entity_type, entity_id, folder, notes, created_at
 		FROM files WHERE id=?`, id).
-		Scan(&f.ID, &f.OrigName, &f.StoredName, &f.MimeType, &f.SizeBytes, &f.EntityType, &f.EntityID, &f.Notes, &f.CreatedAt)
+		Scan(&f.ID, &f.OrigName, &f.StoredName, &f.MimeType, &f.SizeBytes, &f.EntityType, &f.EntityID, &f.Folder, &f.Notes, &f.CreatedAt)
 	return f, err
+}
+
+func (s *Store) updateFileMeta(id int64, folder, notes, origName *string) (FileItem, error) {
+	cur, err := s.getFile(id)
+	if err != nil {
+		return cur, err
+	}
+	newFolder := cur.Folder
+	if folder != nil {
+		newFolder = cleanFolderPath(*folder)
+	}
+	newNotes := cur.Notes
+	if notes != nil {
+		newNotes = strings.TrimSpace(*notes)
+		if len(newNotes) > 2000 {
+			newNotes = newNotes[:2000]
+		}
+	}
+	newOrig := cur.OrigName
+	if origName != nil {
+		cleaned := filepath.Base(strings.TrimSpace(*origName))
+		if cleaned != "" && cleaned != "." && cleaned != "/" {
+			newOrig = cleaned
+		}
+	}
+	if _, err := s.db.Exec(
+		`UPDATE files SET folder = ?, notes = ?, orig_name = ? WHERE id = ?`,
+		newFolder, newNotes, newOrig, id,
+	); err != nil {
+		return cur, err
+	}
+	cur.Folder = newFolder
+	cur.Notes = newNotes
+	cur.OrigName = newOrig
+	return cur, nil
 }
 
 func overrideArchiveMime(origName, detected string) string {
@@ -681,9 +737,10 @@ func (s *Store) addFileRecord(f FileItem) (FileItem, error) {
 	if f.EntityType == "" {
 		f.EntityType = "inbox"
 	}
+	f.Folder = cleanFolderPath(f.Folder)
 	res, err := s.db.Exec(
-		`INSERT INTO files (orig_name, stored_name, mime_type, size_bytes, entity_type, entity_id, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		f.OrigName, f.StoredName, f.MimeType, f.SizeBytes, f.EntityType, f.EntityID, strings.TrimSpace(f.Notes), now,
+		`INSERT INTO files (orig_name, stored_name, mime_type, size_bytes, entity_type, entity_id, folder, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		f.OrigName, f.StoredName, f.MimeType, f.SizeBytes, f.EntityType, f.EntityID, f.Folder, strings.TrimSpace(f.Notes), now,
 	)
 	if err != nil {
 		return f, err

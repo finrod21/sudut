@@ -1967,6 +1967,7 @@ func (srv *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 			mimeType   = "application/octet-stream"
 			entityType = "inbox"
 			entityID   int64
+			folder     string
 			notes      string
 			gotFile    bool
 		)
@@ -1992,6 +1993,9 @@ func (srv *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 			case "entity_id":
 				b, _ := io.ReadAll(io.LimitReader(part, 64))
 				entityID, _ = strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+			case "folder":
+				b, _ := io.ReadAll(io.LimitReader(part, 256))
+				folder = cleanFolderPath(string(b))
 			case "notes":
 				b, _ := io.ReadAll(io.LimitReader(part, 2048))
 				notes = string(b)
@@ -2056,6 +2060,7 @@ func (srv *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 			SizeBytes:  written,
 			EntityType: entityType,
 			EntityID:   entityID,
+			Folder:     folder,
 			Notes:      notes,
 		})
 		if err != nil {
@@ -2102,6 +2107,28 @@ func (srv *Server) handleFileByID(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, safeDisp))
 		}
 		http.ServeFile(w, r, diskPath)
+		return
+	}
+	if len(parts) == 1 && (r.Method == http.MethodPatch || r.Method == http.MethodPut) {
+		var body struct {
+			Folder   *string `json:"folder"`
+			Notes    *string `json:"notes"`
+			OrigName *string `json:"orig_name"`
+		}
+		if err := decodeBody(w, r, &body); err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid json")
+			return
+		}
+		updated, err := srv.store.updateFileMeta(id, body.Folder, body.Notes, body.OrigName)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeErr(w, http.StatusNotFound, "not found")
+			return
+		}
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, updated)
 		return
 	}
 	if len(parts) == 1 && r.Method == http.MethodDelete {

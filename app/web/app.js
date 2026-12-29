@@ -466,20 +466,23 @@
     return s.split(";")[0] || "file";
   }
 
-  function fileRowHTML(f, withDelete = true) {
+  function fileRowHTML(f, withDelete = true, opts = {}) {
     const isImg = (f.mime_type || "").startsWith("image/");
     const thumb = isImg
-      ? `<img class="file-thumb" src="/api/files/${f.id}/raw" alt="${esc(f.orig_name)}" loading="lazy" style="cursor:zoom-in" data-zoom-file="/api/files/${f.id}/raw" data-zoom-name="${esc(f.orig_name)}" />`
+      ? `<img class="file-thumb" src="/api/files/${f.id}/raw" alt="${esc(f.orig_name)}" loading="lazy" decoding="async" style="cursor:zoom-in" data-zoom-file="/api/files/${f.id}/raw" data-zoom-name="${esc(f.orig_name)}" />`
       : `<div class="file-thumb" style="display:grid;place-items:center;font-size:18px;color:var(--muted)">📄</div>`;
+    const folderLabel = opts.folderLabel || f.folder || "";
+    const folderChip = folderLabel ? `<span class="file-folder-chip">📁 ${esc(folderLabel)}</span>` : "";
     return `
       <div class="card row file-card">
         ${thumb}
         <div class="file-info">
           <div class="card-title file-name">${esc(f.orig_name)}</div>
-          <div class="small muted file-meta">${fmtBytes(f.size_bytes)} · ${esc(shortMime(f.mime_type))} · ${esc((f.created_at || "").slice(0, 10))}</div>
+          <div class="small muted file-meta">${fmtBytes(f.size_bytes)} · ${esc(shortMime(f.mime_type))} · ${esc((f.created_at || "").slice(0, 10))} ${folderChip}</div>
           ${f.notes ? `<div class="small muted file-meta">${esc(f.notes)}</div>` : ""}
         </div>
         <div class="card-actions file-actions">
+          ${opts.withMove ? `<button type="button" class="btn sm" data-move-file="${f.id}" title="Move to folder / rename / edit note">📁 Move</button>` : ""}
           <button type="button" class="btn sm" data-share-file="${f.id}" title="${f.size_bytes > 20 * 1024 * 1024 ? "Public links capped at 20 MB" : "Share embed link"}">🔗 Share</button>
           <a class="btn sm" href="/api/files/${f.id}/raw?dl=1">Download</a>
           ${withDelete ? `<button class="btn sm danger" data-del-file="${f.id}">✕</button>` : ""}
@@ -3254,7 +3257,7 @@
   }
 
   // FILES DROPZONE
-  function bindUploadDropzone(zone, input, entityType, entityId, onDone) {
+  function bindUploadDropzone(zone, input, entityType, entityId, onDone, folder = "") {
     zone.onclick = () => input.click();
     const upload = async (file) => {
       if (!file) return;
@@ -3263,6 +3266,7 @@
         fd.append("file", file);
         fd.append("entity_type", entityType);
         fd.append("entity_id", String(entityId || 0));
+        if (folder) fd.append("folder", folder);
         toast(`Uploading ${file.name}…`);
         await api("/api/files", { method: "POST", formData: fd });
         toast("Uploaded!");
@@ -4548,8 +4552,13 @@
 
   async function renderFiles() {
     const el = $("#content");
-    const [items, health] = await Promise.all([api("/api/files"), api("/api/health")]);
+    const [items, health, rooms] = await Promise.all([
+      api("/api/files"),
+      api("/api/health"),
+      api("/api/chat/rooms").catch(() => []),
+    ]);
     const fileMap = new Map(items.map((f) => [f.id, f]));
+    const roomMap = new Map((rooms || []).map((r) => [r.id, r.name]));
     const hasQuota = Number(health.storage_limit_bytes || 0) > 0;
     const maxMB = hasQuota
       ? Math.min(health.max_upload_mb || 200, Math.max(1, Math.floor(Number(health.storage_limit_bytes) / (1024 * 1024))))
@@ -4557,6 +4566,45 @@
     const streamNote = hasQuota || !health.hdd?.path
       ? "Direct upload to private storage"
       : `Saved to ${esc(health.hdd.path)}/uploads/`;
+
+    const effFolderOf = (f) => {
+      const custom = String(f.folder || "").trim();
+      if (custom) return custom;
+      if (f.entity_type === "chat") {
+        const rname = roomMap.get(Number(f.entity_id || 0));
+        return rname ? `Chat/${rname}` : "Chat";
+      }
+      if (f.entity_type === "person") return "People";
+      if (f.entity_type === "qr") return "QR";
+      if (f.entity_type === "drop_box") return "Drop Box";
+      return "Inbox";
+    };
+
+    const folderCounts = new Map();
+    const customSet = new Set(state.customFileFolders || []);
+    let chatTotal = 0;
+    let inboxTotal = 0;
+    const chatSubCounts = new Map();
+    for (const f of items) {
+      const ef = effFolderOf(f);
+      folderCounts.set(ef, (folderCounts.get(ef) || 0) + 1);
+      if (ef === "Inbox") inboxTotal++;
+      if (ef === "Chat" || ef.startsWith("Chat/")) {
+        chatTotal++;
+        chatSubCounts.set(ef, (chatSubCounts.get(ef) || 0) + 1);
+      } else if (ef !== "Inbox" && ef !== "People" && ef !== "QR" && ef !== "Drop Box") {
+        customSet.add(ef);
+      }
+    }
+    const customFolders = Array.from(customSet).sort((a, b) => a.localeCompare(b));
+    const allFolderSuggestions = Array.from(new Set([
+      "Inbox",
+      ...customFolders,
+      ...Array.from(chatSubCounts.keys()).sort((a, b) => a.localeCompare(b)),
+      "People",
+      "QR",
+      "Drop Box",
+    ]));
 
     const kindOf = (f) => {
       const m = (f.mime_type || "").toLowerCase();
@@ -4567,37 +4615,143 @@
     };
     const q = (state.fileQuery || "").trim().toLowerCase();
     const filt = state.fileFilter || "all";
+    const curFolder = state.fileFolder || "__all__";
+    const isCustomSelected = curFolder !== "__all__" && curFolder !== "Inbox" && curFolder !== "__chats__" && curFolder !== "People" && curFolder !== "QR" && curFolder !== "Drop Box" && !curFolder.startsWith("Chat/");
+    const uploadTargetFolder = isCustomSelected ? curFolder : "";
+
     const shown = items.filter((f) => {
       if (filt !== "all" && kindOf(f) !== filt) return false;
-      if (q && !String(f.orig_name || "").toLowerCase().includes(q) && !String(f.notes || "").toLowerCase().includes(q)) return false;
+      const ef = effFolderOf(f);
+      if (curFolder === "__chats__") {
+        if (ef !== "Chat" && !ef.startsWith("Chat/")) return false;
+      } else if (curFolder !== "__all__" && ef !== curFolder) {
+        return false;
+      }
+      if (q && !String(f.orig_name || "").toLowerCase().includes(q) && !String(f.notes || "").toLowerCase().includes(q) && !ef.toLowerCase().includes(q)) return false;
       return true;
     });
+
+    const folderChips = [
+      ["__all__", `All (${items.length})`],
+      ["Inbox", `Inbox (${inboxTotal})`],
+    ];
+    if (chatTotal > 0 || curFolder === "__chats__" || curFolder.startsWith("Chat/")) {
+      folderChips.push(["__chats__", `💬 Chats (${chatTotal})`]);
+    }
+    for (const sys of ["People", "QR", "Drop Box"]) {
+      const cnt = folderCounts.get(sys) || 0;
+      if (cnt > 0 || curFolder === sys) folderChips.push([sys, `${sys} (${cnt})`]);
+    }
+    for (const cf of customFolders) {
+      folderChips.push([cf, `📁 ${cf} (${folderCounts.get(cf) || 0})`]);
+    }
+
+    const showChatSubs = curFolder === "__chats__" || curFolder.startsWith("Chat/");
+    const chatSubList = Array.from(chatSubCounts.entries()).sort((a, b) => a[0].localeCompare(b[0]));
 
     el.innerHTML = `
       ${hddBarHTML(health.hdd, hasQuota ? "Workspace Storage" : "Persistent Storage")}
       <div class="toolbar">
-        <input id="files-search" type="search" placeholder="Filter files by name or notes…" value="${esc(state.fileQuery || "")}" />
+        <input id="files-search" type="search" placeholder="Filter files by name, folder, or notes…" value="${esc(state.fileQuery || "")}" />
+        <button id="files-new-folder-btn" class="btn">📁 + Folder</button>
         <button id="files-dropbox-btn" class="btn">📥 Drop Box</button>
       </div>
+      <div class="pills" style="margin-bottom:6px">
+        ${folderChips.map(([k, lbl]) => `<button type="button" class="pill${curFolder === k ? " active" : ""}" data-folder="${esc(k)}">${esc(lbl)}</button>`).join("")}
+      </div>
+      ${showChatSubs && chatSubList.length ? `
+        <div class="pills" style="margin-bottom:6px;padding-left:6px">
+          <button type="button" class="pill${curFolder === "__chats__" ? " active" : ""}" data-folder="__chats__">All Chats (${chatTotal})</button>
+          ${chatSubList.map(([k, cnt]) => `<button type="button" class="pill${curFolder === k ? " active" : ""}" data-folder="${esc(k)}">#${esc(k.replace(/^Chat\//, ""))} (${cnt})</button>`).join("")}
+        </div>` : ""}
       <div class="pills">
-        ${[["all", `All (${items.length})`], ["image", "Images"], ["doc", "Docs"], ["audio", "Audio"], ["video", "Video"]].map(([k, lbl]) => `<button type="button" class="pill${filt === k ? " active" : ""}" data-ff="${k}">${esc(lbl)}</button>`).join("")}
+        ${[["all", "All types"], ["image", "Images"], ["doc", "Docs"], ["audio", "Audio"], ["video", "Video"]].map(([k, lbl]) => `<button type="button" class="pill${filt === k ? " active" : ""}" data-ff="${k}">${esc(lbl)}</button>`).join("")}
       </div>
       <div class="dropzone" id="main-dropzone">
-        <strong>Drop a file or photo here</strong> — or tap to pick (max ${maxMB} MB)<br />
+        <strong>Drop a file or photo here</strong> — uploads to <strong>${esc(uploadTargetFolder || "Inbox")}</strong> (max ${maxMB} MB)<br />
         <span class="small muted">${streamNote} · public share links capped at 20 MB</span>
         <input type="file" id="main-file-input" class="hidden" />
       </div>
-      <div class="grid">${shown.length ? shown.map((f) => fileRowHTML(f)).join("") : `<div class="card empty">${items.length ? "No files match this filter." : "No files uploaded yet."}</div>`}</div>
+      <div class="grid">${shown.length ? shown.map((f) => fileRowHTML(f, true, { withMove: true, folderLabel: effFolderOf(f) })).join("") : `<div class="card empty">${items.length ? "No files in this folder/filter." : "No files uploaded yet."}</div>`}</div>
     `;
-    bindUploadDropzone($("#main-dropzone"), $("#main-file-input"), "inbox", 0, renderFiles);
+    bindUploadDropzone($("#main-dropzone"), $("#main-file-input"), "inbox", 0, renderFiles, uploadTargetFolder);
     $("#files-dropbox-btn").onclick = () => openDropBoxModal();
+    $("#files-new-folder-btn").onclick = () => {
+      openModal("New Folder", `
+        <form id="new-folder-form" class="form-stack">
+          <label>Folder name <span class="muted">(slash paths like Work/2026 allowed)</span>
+            <input name="folder" placeholder="e.g. Receipts, Work/2026, Manuals" required autofocus />
+          </label>
+          <div class="row" style="justify-content:flex-end;gap:8px">
+            <button type="submit" class="btn primary sm">Create &amp; Open</button>
+          </div>
+        </form>
+      `);
+      $("#new-folder-form").onsubmit = (e) => {
+        e.preventDefault();
+        const raw = String(new FormData(e.target).get("folder") || "").replace(/\\/g, "/").split("/").map((s) => s.trim()).filter((s) => s && s !== "." && s !== "..").join("/");
+        if (!raw) { toast("Enter a valid folder name"); return; }
+        state.customFileFolders = Array.from(new Set([...(state.customFileFolders || []), raw]));
+        state.fileFolder = raw;
+        closeModal();
+        renderFiles();
+      };
+    };
     $("#files-search").oninput = (e) => {
       state.fileQuery = e.target.value;
       clearTimeout(state.searchTimer);
       state.searchTimer = setTimeout(renderFiles, 160);
     };
+    $$("[data-folder]", el).forEach((b) => (b.onclick = () => { state.fileFolder = b.dataset.folder; renderFiles(); }));
     $$("[data-ff]", el).forEach((b) => (b.onclick = () => { state.fileFilter = b.dataset.ff; renderFiles(); }));
     $$("[data-zoom-file]", el).forEach((img) => (img.onclick = () => openFileLightbox(img.dataset.zoomFile, img.dataset.zoomName)));
+    $$("[data-move-file]", el).forEach((b) => (b.onclick = () => {
+      const f = fileMap.get(Number(b.dataset.moveFile));
+      if (!f) return;
+      const curEff = effFolderOf(f);
+      openModal(`Organize File`, `
+        <form id="move-file-form" class="form-stack">
+          <label>File name
+            <input name="orig_name" value="${esc(f.orig_name)}" required />
+          </label>
+          <label>Folder <span class="muted">(leave blank for default Inbox / Chat folder)</span>
+            <input name="folder" list="folder-datalist" value="${esc(f.folder || "")}" placeholder="e.g. ${esc(curEff)}" />
+            <datalist id="folder-datalist">
+              ${allFolderSuggestions.map((fn) => `<option value="${esc(fn === "Inbox" ? "" : fn)}">${esc(fn)}</option>`).join("")}
+            </datalist>
+          </label>
+          <div class="pills">
+            <button type="button" class="pill" data-pick-folder="">Default (${esc(f.entity_type === "chat" ? "Chat room" : "Inbox")})</button>
+            ${customFolders.map((fn) => `<button type="button" class="pill" data-pick-folder="${esc(fn)}">📁 ${esc(fn)}</button>`).join("")}
+          </div>
+          <label>Notes
+            <input name="notes" value="${esc(f.notes || "")}" placeholder="Optional description…" />
+          </label>
+          <div class="row" style="justify-content:flex-end;gap:8px">
+            <button type="submit" class="btn primary sm">Save</button>
+          </div>
+        </form>
+      `);
+      const form = $("#move-file-form");
+      $$("[data-pick-folder]", form).forEach((pb) => (pb.onclick = () => { form.folder.value = pb.dataset.pickFolder; }));
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        try {
+          await api(`/api/files/${f.id}`, {
+            method: "PATCH",
+            body: {
+              folder: String(fd.get("folder") || ""),
+              notes: String(fd.get("notes") || ""),
+              orig_name: String(fd.get("orig_name") || ""),
+            },
+          });
+          toast("File updated");
+          closeModal();
+          renderFiles();
+        } catch (err) { toast(err.message); }
+      };
+    }));
     $$("[data-share-file]", el).forEach((b) => (b.onclick = () => {
       const f = fileMap.get(Number(b.dataset.shareFile));
       if (f) openFileShareModal(f);
