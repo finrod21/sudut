@@ -563,7 +563,7 @@ func (srv *Server) handleNotes(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		q := r.URL.Query()
-		items, err := srv.store.listNotes(q.Get("q"), q.Get("date"), q.Get("mood"), 300)
+		items, err := srv.store.listNotesFiltered(q.Get("q"), q.Get("date"), q.Get("mood"), q.Get("author"), 300)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
@@ -596,12 +596,38 @@ func (srv *Server) handleNotes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (srv *Server) handleNoteByID(w http.ResponseWriter, r *http.Request) {
-	id, ok := parseID(strings.TrimPrefix(r.URL.Path, "/api/notes/"))
+	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/notes/"), "/")
+	parts := strings.Split(rest, "/")
+	id, ok := parseID(parts[0])
 	if !ok {
 		writeErr(w, http.StatusBadRequest, "invalid id")
 		return
 	}
+	if len(parts) == 2 && parts[1] == "backlinks" && r.Method == http.MethodGet {
+		items, err := srv.store.noteBacklinks(id)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeErr(w, http.StatusNotFound, "not found")
+			return
+		}
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, items)
+		return
+	}
 	switch r.Method {
+	case http.MethodGet:
+		n, err := srv.store.getNote(id)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeErr(w, http.StatusNotFound, "not found")
+			return
+		}
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, n)
 	case http.MethodPut:
 		var n Note
 		if err := decodeBody(w, r, &n); err != nil {

@@ -13,6 +13,7 @@ import (
 type Clip struct {
 	ID         int64  `json:"id"`
 	Title      string `json:"title"`
+	Handle     string `json:"handle,omitempty"`
 	Content    string `json:"content"`
 	Kind       string `json:"kind"` // text, link, cmd, code, secret
 	Tags       string `json:"tags"`
@@ -128,7 +129,7 @@ func (s *Store) listClips(query, kind string, limit int) ([]Clip, error) {
 	}
 	args = append(args, limit)
 	rows, err := s.db.Query(fmt.Sprintf(`
-		SELECT id, title, content, kind, tags, pinned, is_secret, created_by, copy_count, last_copied, created_at, updated_at
+		SELECT id, title, handle, content, kind, tags, pinned, is_secret, created_by, copy_count, last_copied, created_at, updated_at
 		FROM clips %s
 		ORDER BY pinned DESC, updated_at DESC, id DESC
 		LIMIT ?`, where), args...)
@@ -141,11 +142,14 @@ func (s *Store) listClips(query, kind string, limit int) ([]Clip, error) {
 	for rows.Next() {
 		var c Clip
 		var pinned, secret int
-		if err := rows.Scan(&c.ID, &c.Title, &c.Content, &c.Kind, &c.Tags, &pinned, &secret, &c.CreatedBy, &c.CopyCount, &c.LastCopied, &c.CreatedAt, &c.UpdatedAt); err != nil {
+		if err := rows.Scan(&c.ID, &c.Title, &c.Handle, &c.Content, &c.Kind, &c.Tags, &pinned, &secret, &c.CreatedBy, &c.CopyCount, &c.LastCopied, &c.CreatedAt, &c.UpdatedAt); err != nil {
 			return nil, err
 		}
 		c.Pinned = pinned != 0
 		c.IsSecret = secret != 0
+		if c.IsSecret || c.Kind == "secret" {
+			c.Content = decryptSecretIfEncrypted(c.Content)
+		}
 		out = append(out, c)
 	}
 	return out, rows.Err()
@@ -159,9 +163,18 @@ func (s *Store) createClip(c Clip) (Clip, error) {
 	if c.Kind == "" {
 		c.Kind = detectClipKind(c.Content, c.IsSecret)
 	}
+	c.Handle = normalizeSecretHandle(c.Handle)
+	storedContent := c.Content
+	if c.IsSecret || c.Kind == "secret" {
+		enc, err := encryptSecretIfConfigured(c.Content)
+		if err != nil {
+			return c, err
+		}
+		storedContent = enc
+	}
 	res, err := s.db.Exec(
-		`INSERT INTO clips (title, content, kind, tags, pinned, is_secret, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		strings.TrimSpace(c.Title), c.Content, c.Kind, strings.TrimSpace(c.Tags), boolInt(c.Pinned), boolInt(c.IsSecret), strings.TrimSpace(c.CreatedBy), now, now,
+		`INSERT INTO clips (title, handle, content, kind, tags, pinned, is_secret, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		strings.TrimSpace(c.Title), c.Handle, storedContent, c.Kind, strings.TrimSpace(c.Tags), boolInt(c.Pinned), boolInt(c.IsSecret), strings.TrimSpace(c.CreatedBy), now, now,
 	)
 	if err != nil {
 		return c, err
@@ -180,9 +193,18 @@ func (s *Store) updateClip(id int64, c Clip) (Clip, error) {
 	if c.Kind == "" {
 		c.Kind = detectClipKind(c.Content, c.IsSecret)
 	}
+	c.Handle = normalizeSecretHandle(c.Handle)
+	storedContent := c.Content
+	if c.IsSecret || c.Kind == "secret" {
+		enc, err := encryptSecretIfConfigured(c.Content)
+		if err != nil {
+			return c, err
+		}
+		storedContent = enc
+	}
 	res, err := s.db.Exec(
-		`UPDATE clips SET title=?, content=?, kind=?, tags=?, pinned=?, is_secret=?, updated_at=? WHERE id=?`,
-		strings.TrimSpace(c.Title), c.Content, c.Kind, strings.TrimSpace(c.Tags), boolInt(c.Pinned), boolInt(c.IsSecret), now, id,
+		`UPDATE clips SET title=?, handle=?, content=?, kind=?, tags=?, pinned=?, is_secret=?, updated_at=? WHERE id=?`,
+		strings.TrimSpace(c.Title), c.Handle, storedContent, c.Kind, strings.TrimSpace(c.Tags), boolInt(c.Pinned), boolInt(c.IsSecret), now, id,
 	)
 	if err != nil {
 		return c, err
@@ -226,6 +248,10 @@ func (s *Store) getNote(id int64) (Note, error) {
 }
 
 func (s *Store) listNotes(query, date, mood string, limit int) ([]Note, error) {
+	return s.listNotesFiltered(query, date, mood, "", limit)
+}
+
+func (s *Store) listNotesFiltered(query, date, mood, author string, limit int) ([]Note, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 300
 	}
@@ -238,6 +264,14 @@ func (s *Store) listNotes(query, date, mood string, limit int) ([]Note, error) {
 	if m := strings.TrimSpace(mood); m != "" && m != "all" {
 		clauses = append(clauses, "mood = ?")
 		args = append(args, m)
+	}
+	switch strings.ToLower(strings.TrimSpace(author)) {
+	case "human":
+		clauses = append(clauses, "COALESCE(created_by, '') = ''")
+	case "bot", "ai":
+		clauses = append(clauses, "COALESCE(created_by, '') != ''")
+	case "pinned":
+		clauses = append(clauses, "pinned = 1")
 	}
 	if q := strings.TrimSpace(query); q != "" {
 		like := "%" + q + "%"
@@ -320,6 +354,44 @@ func (s *Store) updateNote(id int64, n Note) (Note, error) {
 func (s *Store) deleteNote(id int64) error {
 	_, err := s.db.Exec(`DELETE FROM notes WHERE id = ?`, id)
 	return err
+}
+
+func (s *Store) noteBacklinks(id int64) ([]Note, error) {
+	cur, err := s.getNote(id)
+	if err != nil {
+		return nil, err
+	}
+	var conds []string
+	var args []any
+	conds = append(conds, "body LIKE ?")
+	args = append(args, fmt.Sprintf("%%[[note:%d]]%%", id))
+	if t := strings.TrimSpace(cur.Title); t != "" {
+		conds = append(conds, "LOWER(body) LIKE ?")
+		args = append(args, "%[["+strings.ToLower(t)+"]]%")
+		conds = append(conds, "LOWER(body) LIKE ?")
+		args = append(args, "%[[note:"+strings.ToLower(t)+"]]%")
+	}
+	sqlStr := fmt.Sprintf(
+		`SELECT id, note_date, title, '', tags, mood, energy, pinned, created_by, created_at, updated_at FROM notes WHERE id != ? AND (%s) ORDER BY note_date DESC LIMIT 20`,
+		strings.Join(conds, " OR "),
+	)
+	fullArgs := append([]any{id}, args...)
+	rows, err := s.db.Query(sqlStr, fullArgs...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Note{}
+	for rows.Next() {
+		var n Note
+		var pinned int
+		if err := rows.Scan(&n.ID, &n.NoteDate, &n.Title, &n.Body, &n.Tags, &n.Mood, &n.Energy, &pinned, &n.CreatedBy, &n.CreatedAt, &n.UpdatedAt); err != nil {
+			return nil, err
+		}
+		n.Pinned = pinned != 0
+		out = append(out, n)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) journalStreak() int {

@@ -54,16 +54,16 @@ WebRTC voice and video calls travel peer-to-peer (or via your own TURN relay), a
 ## Features
 
 ### Personal Workspace
-- **Today Dashboard:** quick clip/paste shelf, live counters, upcoming bills & birthdays, catch-up reminders, daily habit streaks, AI reset timers, and a dismissible **Getting started** checklist.
+- **Today Dashboard:** summarized quick clip/paste shelf, live counters, upcoming bills & birthdays, catch-up reminders, daily habit streaks, AI reset timers, and a dismissible **Getting started** checklist.
 - **People CRM → Direct Chat & Calls:** contact profiles, timelines, gifts, debts/IOUs, important dates, relationships, `.vcf` vCard import, clickable `mailto:`/`tel:`/`wa.me/` links, and **1-tap Chat / Voice / Video** from People cards and profiles.
 - **Files with Virtual Folders:** streaming uploads up to 200 MB, immutable browser caching, search across name/folder/notes, type filters, lightbox zoom, **auto-grouped `Chat/<Room>` folders**, custom slash-path folders (`Work/2026`), and **Move / Rename / Notes** organization without touching disk paths or breaking chat links.
-- **Daily Utilities:** Markdown journal, clips/paste shelf (with secret masking), offline QR saver, tasks & habits, money & recurring subscriptions with CSV export, bookmarks, calendar, and configurable AI limit reset timers (`1–72h` windows with presets).
-- **Ergonomic UI:** desktop split-pane chat with thin scrollbars, grouped sidebar (`Daily · Memory · Tools · Finance · System`), fixed 5-tab mobile bottom bar with a **More** sheet, keyboard shortcuts (`/` search, `g r` chat, `g h/p/n/t/m/f/s` navigation), and light/dark themes.
+- **Structured Journal & Utilities:** Markdown journal with **`[[wikilinks]]`**, **backlinks** (`GET /api/notes/{id}/backlinks`), and **`All · My Notes · AI Logs · Pinned`** filters; clips/paste shelf (with secret masking, named **`@handle`** references, and optional AES-256-GCM at-rest vault encryption); offline QR saver; tasks with `HH:MM` due times & habits; money & recurring subscriptions with CSV export; bookmarks; calendar; and configurable AI limit reset timers (`1–72h` windows with presets).
+- **Ergonomic UI:** clean `/page` URL routing (`/chat`, `/chat/1`, `/tasks`, etc.) with phone Back-button support, desktop split-pane chat with thin scrollbars, grouped sidebar (`Daily · Memory · Tools · Finance · System`), fixed 5-tab mobile bottom bar with a **More** sheet, keyboard shortcuts (`/` search, `g r` chat, `g h/p/n/t/m/f/s` navigation), and light/dark themes.
 
 ### Private Chat, Calls & Peering
-- **Live Multi-Room Chat (SSE):** replies, emoji reactions, voice notes, 1-tap **Share Location (`📍`)** opening in Google Maps, disappearing TTL timers, burn-after-reading bubbles, **room archiving**, media gallery, custom wallpapers, and **persistent sent (`✓`) → blue seen (`✓✓`) read receipts**.
+- **Live Multi-Room Chat (SSE):** replies, emoji reactions, voice notes, 1-tap **Share Location (`📍`)** opening in Google Maps, disappearing TTL timers, burn-after-reading bubbles, **room archiving with live unread badges** (`Archived [1] (7)`), media gallery, custom wallpapers, and **persistent sent (`✓`) → blue seen (`✓✓`) read receipts**.
 - **1:1 Voice & Video Calls:** P2P WebRTC with TURN fallback, 6-second disconnect grace period, self-hosted VAPID Web Push, and distinct synthesized ringtones (`ring-call.mp3` & `ring-alert.mp3` with preview & mute toggle in Settings).
-- **No-Account Public Links (`/r/*`):** room shares, Friend Invite QRs, embed file shares (≤ 20 MB), secret drop boxes, and birthday/wishlist cards.
+- **No-Account & Consent-Editable Links (`/r/*`):** room shares, Friend Invite QRs, embed file shares (≤ 20 MB), secret drop boxes, birthday/wishlist cards, plus shareable tasks (`/r/t/{token}` with `.ics` export) and notes/IOUs (`/r/s/{token}`) with opt-in **Allow Editing** consent (default view-only).
 - **Sudut-to-Sudut Peering:** link two self-hosted instances via `sudut-pair://` for signed messages, direct media (≤ 20 MB), calls, read receipt relay, urgent alert relay, and profile card sync.
 
 ### PWA & Installability
@@ -96,6 +96,14 @@ curl -X POST https://your-sudut.example/api/chat/rooms/1/alert \
   -H "Content-Type: application/json" \
   -d '{"sender":"Monitor","title":"Disk 95%","body":"Check /mnt/data","severity":"urgent"}'
 ```
+
+### Automation-Friendly Endpoints (`v4.0.0`)
+
+- **Compact daily briefing:** `GET /api/briefing` returns a single scope-filtered JSON snapshot (`date`, `time`, `tasks_open`, `tasks_due`, `unread_rooms`, `notes_today`, `debts_open`, `bills_due_7d`, `dates_7d`) so automations check everything in one call.
+- **Loop-safe polling:** `GET /api/chat/messages?room_id=1&since_id=42&exclude_bots=1` fetches only newer non-bot messages in ascending order.
+- **Outbound HMAC-signed room webhooks:** configure `PUT /api/chat/rooms/{id}/webhook` (or **Chat → `⋯` → Webhook**) with a target URL and optional `webhook_mention` trigger (e.g., `@bot`). Sudut sends `POST` with `X-Sudut-Signature-256: sha256=...` only on **non-bot** messages (including incoming peer messages) — zero polling, loop-safe.
+- **Structured memory:** `GET /api/notes?author=human|bot|pinned`, `GET /api/notes/{id}`, and `GET /api/notes/{id}/backlinks` for `[[wikilink]]` knowledge graphs.
+- **Zero-leak secret handles:** save secrets as clips with a `handle` (optionally encrypted at rest with AES-256-GCM when `PORTAL_VAULT_KEY` is set). `GET /api/secrets` returns metadata only; `GET /api/secrets/{handle}` requires `secrets:read` (audit-logged); `POST /api/secrets/{handle}/reveal` posts a burn-after-reading chat bubble when `room_id` is provided; and any accidental secret value posted by a bot token is auto-redacted to `[REDACTED:<handle>]`.
 
 ## Security
 
@@ -149,6 +157,7 @@ All settings are optional except `PORTAL_PASS_HASH` (or `PORTAL_PASSWORD`). See 
 | `PORTAL_OWNER` | Initial display name seeded when still `"Me"` | `Me` |
 | `PORTAL_PUBLIC_URL` | Public HTTPS origin used for generated share links & QR codes | — |
 | `PORTAL_STORAGE_LIMIT_MB` | Optional total upload quota per instance (`0` = unlimited) | `0` |
+| `PORTAL_VAULT_KEY` | Optional passphrase enabling AES-256-GCM encryption at rest for secret clips (`is_secret=1`) | — |
 | `PORTAL_ALERT_RING_COOLDOWN_SEC` | Minimum seconds between urgent alert rings per `(room, sender)` | `30` |
 | `PORTAL_APK_URL` / `PORTAL_APK_VERSION` | Optional Android APK download card shown in **Settings → About** | — |
 | `PORTAL_ENABLE_STB_TOOLS` | Set `1` to enable OpenWrt/STB host tools | `0` |

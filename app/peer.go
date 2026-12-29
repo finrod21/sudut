@@ -538,6 +538,7 @@ func (srv *Server) handlePeerMedia(w http.ResponseWriter, r *http.Request, rec p
 	_, _ = srv.store.db.Exec(`UPDATE peer_nodes SET last_seen_at = ? WHERE id = ?`, ts, rec.ID)
 	if msg, err := srv.store.getChatMessage(mid); err == nil {
 		liveChat.publish(ChatEvent{Type: "message_created", RoomID: msg.RoomID, ID: msg.ID, Message: &msg})
+		srv.dispatchRoomWebhook(msg)
 		preview := caption
 		if preview == "" {
 			preview = "📎 " + origName
@@ -1061,6 +1062,7 @@ func (srv *Server) handlePublicPeerAPI(w http.ResponseWriter, r *http.Request) {
 			_, _ = srv.store.db.Exec(`UPDATE peer_nodes SET last_seen_at = ? WHERE id = ?`, ts, rec.ID)
 			if msg, err := srv.store.getChatMessage(mid); err == nil {
 				liveChat.publish(ChatEvent{Type: "message_created", RoomID: msg.RoomID, ID: msg.ID, Message: &msg})
+				srv.dispatchRoomWebhook(msg)
 				srv.sendPushAsync("🌐 "+sender+" (Peer)", text, "/?tab=chat&room="+strconv.FormatInt(msg.RoomID, 10))
 			}
 			writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "id": mid})

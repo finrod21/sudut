@@ -18,7 +18,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-const portalVersion = "3.9.2"
+const portalVersion = "4.0.0"
 
 //go:embed web/*
 var webFS embed.FS
@@ -145,6 +145,9 @@ func main() {
 	mux.HandleFunc("/api/auth/password", srv.requireSession(srv.handleChangePassword))
 
 	mux.HandleFunc("/api/overview", srv.requireAuth(srv.handleOverview))
+	mux.HandleFunc("/api/briefing", srv.requireAuth(srv.handleBriefing))
+	mux.HandleFunc("/api/secrets", srv.requireAuth(srv.handleSecrets))
+	mux.HandleFunc("/api/secrets/", srv.requireAuth(srv.handleSecretByHandle))
 	mux.HandleFunc("/api/limits", srv.requireAuth(srv.handleLimits))
 	mux.HandleFunc("/api/limits/five-hour", srv.requireAuth(srv.handleLimitFiveHour))
 	mux.HandleFunc("/api/limits/weekly", srv.requireAuth(srv.handleLimitWeekly))

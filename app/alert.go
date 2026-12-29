@@ -143,6 +143,9 @@ func (srv *Server) handleChatRoomAlert(w http.ResponseWriter, r *http.Request, r
 		isBot = tok.IsBot
 		actorTok = tok.Name
 	}
+	if isBot {
+		msgBody, _ = srv.store.redactKnownSecrets(msgBody)
+	}
 	msg, err := srv.store.createChatMessageAttributed(roomID, sender, msgBody, nil, nil, false, isBot, actorTok)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())

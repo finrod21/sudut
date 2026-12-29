@@ -560,6 +560,10 @@ func (s *Store) getChatMessage(id int64) (ChatMessage, error) {
 }
 
 func (s *Store) listChatMessages(roomID int64, query string, onlyPinned bool, beforeID int64, limit int) ([]ChatMessage, error) {
+	return s.listChatMessagesFiltered(roomID, query, onlyPinned, beforeID, 0, false, limit)
+}
+
+func (s *Store) listChatMessagesFiltered(roomID int64, query string, onlyPinned bool, beforeID, sinceID int64, excludeBots bool, limit int) ([]ChatMessage, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 80
 	}
@@ -572,13 +576,24 @@ func (s *Store) listChatMessages(roomID int64, query string, onlyPinned bool, be
 		where = append(where, "m.id < ?")
 		args = append(args, beforeID)
 	}
+	if sinceID > 0 {
+		where = append(where, "m.id > ?")
+		args = append(args, sinceID)
+	}
+	if excludeBots {
+		where = append(where, "m.is_bot = 0")
+	}
 	if q := strings.TrimSpace(query); q != "" {
 		like := "%" + q + "%"
 		where = append(where, "(m.body LIKE ? OR m.sender LIKE ? OR COALESCE(f.orig_name, '') LIKE ?)")
 		args = append(args, like, like, like)
 	}
 	args = append(args, limit)
-	sqlStr := chatMsgSelect + "WHERE " + strings.Join(where, " AND ") + " ORDER BY m.id DESC LIMIT ?"
+	order := "DESC"
+	if sinceID > 0 {
+		order = "ASC"
+	}
+	sqlStr := chatMsgSelect + "WHERE " + strings.Join(where, " AND ") + " ORDER BY m.id " + order + " LIMIT ?"
 	rows, err := s.db.Query(sqlStr, args...)
 	if err != nil {
 		return nil, err
@@ -594,6 +609,10 @@ func (s *Store) listChatMessages(roomID int64, query string, onlyPinned bool, be
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	if sinceID > 0 {
+		s.enrichChatMessages(rev)
+		return rev, nil
 	}
 	// Reverse to chronological order (oldest -> newest)
 	out := make([]ChatMessage, len(rev))
@@ -940,6 +959,9 @@ func (srv *Server) handleChatRoomByID(w http.ResponseWriter, r *http.Request) {
 		case "alert":
 			srv.handleChatRoomAlert(w, r, id)
 			return
+		case "webhook":
+			srv.handleChatRoomWebhook(w, r, id)
+			return
 		}
 	}
 	if r.Method == http.MethodPatch {
@@ -1008,9 +1030,11 @@ func (srv *Server) handleChatMessages(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		beforeID, _ := strconv.ParseInt(r.URL.Query().Get("before_id"), 10, 64)
+		sinceID, _ := strconv.ParseInt(r.URL.Query().Get("since_id"), 10, 64)
+		excludeBots := r.URL.Query().Get("exclude_bots") == "1" || strings.EqualFold(r.URL.Query().Get("exclude_bots"), "true")
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 		onlyPinned := r.URL.Query().Get("pinned") == "1"
-		items, err := srv.store.listChatMessages(roomID, r.URL.Query().Get("q"), onlyPinned, beforeID, limit)
+		items, err := srv.store.listChatMessagesFiltered(roomID, r.URL.Query().Get("q"), onlyPinned, beforeID, sinceID, excludeBots, limit)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
@@ -1046,7 +1070,11 @@ func (srv *Server) handleChatMessages(w http.ResponseWriter, r *http.Request) {
 			isBot = tok.IsBot
 			actorTok = tok.Name
 		}
-		msg, err := srv.store.createChatMessageAttributed(body.RoomID, body.Sender, body.Body, body.FileID, body.ReplyToID, body.BurnAfterRead, isBot, actorTok)
+		postBody := body.Body
+		if isBot {
+			postBody, _ = srv.store.redactKnownSecrets(postBody)
+		}
+		msg, err := srv.store.createChatMessageAttributed(body.RoomID, body.Sender, postBody, body.FileID, body.ReplyToID, body.BurnAfterRead, isBot, actorTok)
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
@@ -1054,6 +1082,7 @@ func (srv *Server) handleChatMessages(w http.ResponseWriter, r *http.Request) {
 		srv.store.recordAgentAudit(tok, "chat_send", "chat_room", msg.RoomID)
 		liveChat.publish(ChatEvent{Type: "message_created", RoomID: msg.RoomID, ID: msg.ID, Message: &msg})
 		srv.enqueuePeerMessage(msg)
+		srv.dispatchRoomWebhook(msg)
 		writeJSON(w, http.StatusCreated, msg)
 
 	default:
@@ -1198,6 +1227,9 @@ func (srv *Server) handleChatMultipartUpload(w http.ResponseWriter, r *http.Requ
 		isBot = tok.IsBot
 		actorTok = tok.Name
 	}
+	if isBot {
+		body, _ = srv.store.redactKnownSecrets(body)
+	}
 	msg, err := srv.store.createChatMessageAttributed(roomID, sender, body, fid, replyToID, burnAfterRead, isBot, actorTok)
 	if err != nil {
 		if fileRec != nil {
@@ -1209,6 +1241,7 @@ func (srv *Server) handleChatMultipartUpload(w http.ResponseWriter, r *http.Requ
 	srv.store.recordAgentAudit(tok, "chat_send", "chat_room", msg.RoomID)
 	liveChat.publish(ChatEvent{Type: "message_created", RoomID: msg.RoomID, ID: msg.ID, Message: &msg})
 	srv.enqueuePeerMessage(msg)
+	srv.dispatchRoomWebhook(msg)
 	writeJSON(w, http.StatusCreated, msg)
 }
 

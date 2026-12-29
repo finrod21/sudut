@@ -746,3 +746,75 @@ body.light .chat-row.mine .chat-bubble { background: rgba(9, 105, 218, 0.11); bo
   .chat-composer-row .btn.sm { padding: 6px 6px; font-size: 13.5px; }
   .chat-composer textarea { height: 35px; min-height: 35px; padding: 6px 8px; font-size: 15px; resize: none; }
 }
+
+/* v4.0.0: wikilinks, AI note tag, backlinks, secret handle pill */
+.wikilink {
+  display: inline-block;
+  padding: 0 6px;
+  margin: 0 1px;
+  border-radius: 6px;
+  font-size: 0.92em;
+  font-weight: 500;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.14s ease, transform 0.12s ease;
+}
+.wikilink:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); text-decoration: none; }
+.wikilink:active { transform: scale(0.97); }
+.ai-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  margin-left: 4px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  vertical-align: middle;
+}
+.handle-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  margin-left: 4px;
+  border-radius: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+.handle-pill:hover { color: var(--text); border-color: var(--accent); }
+.backlinks-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+  font-size: 12px;
+  color: var(--muted);
+}
+.vault-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  margin-bottom: 10px;
+}

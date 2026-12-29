@@ -16,6 +16,8 @@
     clipKind: "all",
     peopleRel: "all",
     noteMood: "all",
+    noteAuthor: "all",
+    vaultEncrypted: null,
     debtFilter: "open",
     moneyMonth: new Date().toISOString().slice(0, 7),
     moneyKind: "all",
@@ -125,6 +127,20 @@
     s = s.replace(/\*([^*]+)\*/g, "<em>$1</em>");
     s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, `<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>`);
     s = s.replace(/(^|\s)(https?:\/\/[^\s<]+)/g, `$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>`);
+    // [[wikilinks]]: [[Title]], [[note:Title]], [[person:Name]], [[task:ID]], [[clip:handle]]
+    s = s.replace(/\[\[([^\]\n]{1,80})\]\]/g, (_, raw) => {
+      const inner = raw.trim();
+      if (!inner) return `[[${raw}]]`;
+      let kind = "note";
+      let target = inner;
+      const m = inner.match(/^(note|person|task|clip):(.+)$/i);
+      if (m) {
+        kind = m[1].toLowerCase();
+        target = m[2].trim();
+      }
+      const icon = kind === "person" ? "👤 " : kind === "task" ? "✓ " : kind === "clip" ? "🔑 " : "";
+      return `<a class="wikilink" data-wikilink-type="${esc(kind)}" data-wikilink-target="${esc(target)}">${icon}${esc(target)}</a>`;
+    });
     return s;
   }
 
@@ -473,7 +489,7 @@
       <div class="card${c.pinned ? " pinned" : ""}">
         <div class="card-head">
           <div>
-            <p class="card-title">${c.pinned ? "📌 " : ""}${isSecret ? "🔒 " : ""}${esc(c.title || c.kind)}</p>
+            <p class="card-title">${c.pinned ? "📌 " : ""}${isSecret ? "🔒 " : ""}${esc(c.title || c.kind)}${isSecret && c.handle ? `<span class="handle-pill" data-copy-handle="${esc(c.handle)}" title="Copy secret handle">@${esc(c.handle)}</span>` : ""}</p>
             <div class="small muted">${esc(c.kind)}${c.copy_count ? ` · copied ×${c.copy_count}` : ""} · ${esc((c.updated_at || "").slice(0, 16).replace("T", " "))}</div>
           </div>
           <div class="card-actions">
@@ -1159,6 +1175,12 @@
     if (query) params.set("q", query);
     if (state.clipKind && state.clipKind !== "all") params.set("kind", state.clipKind);
     const items = await api("/api/clips" + (params.toString() ? `?${params}` : ""));
+    if (state.clipKind === "secret") {
+      try {
+        const meta = await api("/api/secrets");
+        state.vaultEncrypted = !!meta.vault_encrypted;
+      } catch { /* ignore */ }
+    }
     const map = new Map(items.map((c) => [c.id, c]));
     el.innerHTML = `
       <div class="subtabs">
@@ -1172,6 +1194,7 @@
       <div class="pills">
         ${["all", "text", "link", "cmd", "code", "secret"].map((k) => `<button class="pill${state.clipKind === k ? " active" : ""}" data-kind="${k}">${k}</button>`).join("")}
       </div>
+      ${state.clipKind === "secret" ? `<div class="vault-hint">${state.vaultEncrypted ? "🔐 Vault AES-256-GCM at rest active · values stay masked in UI and referenced only by <code>@handle</code>." : "🛡 UI masked · set <code>PORTAL_VAULT_KEY</code> on the server to encrypt secret clips with AES-256-GCM at rest."}</div>` : ""}
       <div class="grid cols-2">
         ${items.length ? items.map(clipCardHTML).join("") : `<div class="card empty">No clips here.</div>`}
       </div>
@@ -1215,14 +1238,24 @@
         if (c) openClipModal(c, refresh);
       };
     });
+    $$("[data-copy-handle]", root).forEach((b) => {
+      b.onclick = async (e) => {
+        e.stopPropagation();
+        await copyText(b.dataset.copyHandle);
+        toast(`Copied handle: ${b.dataset.copyHandle}`);
+      };
+    });
   }
 
   function openClipModal(clip, onDone) {
-    const c = clip || { title: "", content: "", kind: "", tags: "", pinned: false, is_secret: false };
+    const c = clip || { title: "", handle: "", content: "", kind: "", tags: "", pinned: false, is_secret: false };
     openModal(
       clip ? "Edit Clip" : "New Clip",
       `<form id="m-form" class="form-stack">
-        <label>Title <input name="title" value="${esc(c.title)}" placeholder="Optional short label" /></label>
+        <div class="form-row">
+          <label>Title <input name="title" value="${esc(c.title)}" placeholder="Optional short label" /></label>
+          <label>Secret handle <input name="handle" value="${esc(c.handle || "")}" placeholder="e.g. prod_api_key (optional)" pattern="[a-zA-Z0-9_-]{0,48}" /></label>
+        </div>
         <label>Content <textarea name="content" required placeholder="Paste snippet, link, command, or secret…">${esc(c.content)}</textarea></label>
         <div class="form-row">
           <label>Kind
@@ -1252,6 +1285,7 @@
           const fd = new FormData(e.target);
           const payload = {
             title: fd.get("title"),
+            handle: fd.get("handle"),
             content: fd.get("content"),
             kind: fd.get("kind"),
             tags: fd.get("tags"),
@@ -1794,6 +1828,7 @@
     const params = new URLSearchParams();
     if (query) params.set("q", query);
     if (state.noteMood && state.noteMood !== "all") params.set("mood", state.noteMood);
+    if (state.noteAuthor && state.noteAuthor !== "all") params.set("author", state.noteAuthor);
     const items = await api("/api/notes" + (params.toString() ? `?${params}` : ""));
     const map = new Map(items.map((n) => [n.id, n]));
     const groups = new Map();
@@ -1810,8 +1845,8 @@
           <div class="card${n.pinned ? " pinned" : ""}">
             <div class="card-head">
               <div>
-                <p class="card-title">${n.pinned ? "📌 " : ""}${n.mood ? esc(MOODS[n.mood] || "") + " " : ""}${esc(n.title || "Journal Entry")}</p>
-                <div class="small muted">${n.mood ? esc(n.mood) : ""}${n.energy ? ` · Energy ${n.energy}/5` : ""}</div>
+                <p class="card-title">${n.pinned ? "📌 " : ""}${n.mood ? esc(MOODS[n.mood] || "") + " " : ""}${esc(n.title || "Journal Entry")}${n.created_by ? `<span class="ai-tag" title="Logged by ${esc(n.created_by)}">AI</span>` : ""}</p>
+                <div class="small muted">${n.mood ? esc(n.mood) : ""}${n.energy ? ` · Energy ${n.energy}/5` : ""}${n.created_by ? ` · ${esc(n.created_by)}` : ""}</div>
               </div>
               <div class="card-actions">
                 <button class="btn sm ghost" data-share-note="${n.id}">Share</button>
@@ -1832,12 +1867,16 @@
         <input id="note-search" type="search" placeholder="Search journal…" value="${esc(query)}" />
         <button id="new-note-btn" class="btn primary">+ Journal Entry</button>
       </div>
+      <div class="pills" style="margin-bottom:6px">
+        ${[["all", "All"], ["human", "My Notes"], ["bot", "AI Logs"], ["pinned", "📌 Pinned"]].map(([k, lbl]) => `<button class="pill${state.noteAuthor === k ? " active" : ""}" data-note-author="${k}">${lbl}</button>`).join("")}
+      </div>
       <div class="pills">
         <button class="pill${state.noteMood === "all" ? " active" : ""}" data-mood="all">All moods</button>
         ${Object.entries(MOODS).map(([k, emo]) => `<button class="pill${state.noteMood === k ? " active" : ""}" data-mood="${k}">${emo} ${k}</button>`).join("")}
       </div>
-      ${bodyHTML || `<div class="card empty">No journal entries yet. Supports Markdown (**bold**, - lists, - [ ] tasks, \`code\`, \`\`\`blocks\`\`\`).</div>`}
+      ${bodyHTML || `<div class="card empty">No journal entries yet. Supports Markdown (**bold**, - lists, - [ ] tasks, [[wikilinks]], \`code\`).</div>`}
     `;
+    $$("[data-note-author]", el).forEach((b) => (b.onclick = () => { state.noteAuthor = b.dataset.noteAuthor; renderNotes($("#note-search").value); }));
     $$("[data-mood]", el).forEach((b) => (b.onclick = () => { state.noteMood = b.dataset.mood; renderNotes($("#note-search").value); }));
     $("#new-note-btn").onclick = () => openNoteModal(null, () => renderNotes($("#note-search").value));
     $("#note-search").oninput = (e) => {
@@ -1868,14 +1907,31 @@
           <label>Title <input name="title" value="${esc(n.title)}" placeholder="Optional heading" /></label>
           <label>Tags <input name="tags" value="${esc(n.tags)}" placeholder="daily, idea, reflection" /></label>
         </div>
-        <label>Body (Markdown supported) <textarea name="body" style="min-height:170px" placeholder="Write your note… (# heading, **bold**, - [ ] checklist, \`code\`)">${esc(n.body)}</textarea></label>
+        <label>Body (Markdown &amp; [[wikilinks]] supported) <textarea name="body" style="min-height:170px" placeholder="Write your note… (# heading, **bold**, [[Other Note]], [[person:Alex]], [[clip:handle]])">${esc(n.body)}</textarea></label>
         <label class="check-label"><input type="checkbox" name="pinned" ${n.pinned ? "checked" : ""} /> Pin entry</label>
+        ${note ? `<div id="note-backlinks-slot" class="backlinks-row hidden"></div>` : ""}
         <div class="modal-actions">
           ${note ? `<button type="button" id="m-share-note" class="btn">Share</button><button type="button" id="m-del" class="btn danger">Delete</button>` : ""}
           <button type="submit" class="btn primary">Save</button>
         </div>
       </form>`,
       (root) => {
+        if (note) {
+          api(`/api/notes/${note.id}/backlinks`).then((bls) => {
+            const slot = $("#note-backlinks-slot", root);
+            if (!slot || !Array.isArray(bls) || !bls.length) return;
+            slot.classList.remove("hidden");
+            slot.innerHTML = `<span>Linked from:</span>` + bls.map((b) => `<button type="button" class="wikilink" data-open-backlink="${b.id}">${esc(b.title || b.note_date)}</button>`).join("");
+            $$("[data-open-backlink]", slot).forEach((btn) => {
+              btn.onclick = async () => {
+                try {
+                  const full = await api(`/api/notes/${btn.dataset.openBacklink}`);
+                  openNoteModal(full, onDone);
+                } catch (err) { toast(err.message); }
+              };
+            });
+          }).catch(() => {});
+        }
         const snBtn = $("#m-share-note", root);
         if (snBtn) snBtn.onclick = () => openItemShareModal("note", note);
         $("#m-form", root).onsubmit = async (e) => {
@@ -3824,6 +3880,7 @@
               <option value="604800"${activeRoom?.ttl_seconds === 604800 ? " selected" : ""}>⏱ 7d</option>
             </select>
             <button type="button" class="btn xs" id="chat-push-btn" title="Lock-screen Web Push notifications">🔔 Push</button>
+            ${activeRoom ? `<button type="button" class="btn xs" id="chat-webhook-btn" title="Outbound HMAC-signed webhook for AI / automations">⚡ Webhook</button>` : ""}
             ${activeRoom ? `<button type="button" class="btn xs" id="chat-archive-btn" title="${activeRoom.archived ? "Move back to active rooms" : "Hide this room into Archived"}">${activeRoom.archived ? "↩ Unarchive" : "🗄 Archive"}</button>` : ""}
           </div>
 
@@ -4201,6 +4258,7 @@
       }
       renderChat();
     };
+    if ($("#chat-webhook-btn") && activeRoom) $("#chat-webhook-btn").onclick = () => openRoomWebhookModal(activeRoom);
     if ($("#chat-archive-btn") && activeRoom) $("#chat-archive-btn").onclick = async () => {
       const nextArchived = !activeRoom.archived;
       try {
@@ -5586,7 +5644,76 @@
   }
 
   // INIT & SHORTCUTS
+  async function openRoomWebhookModal(room) {
+    let cur = { webhook_url: "", webhook_mention: "", has_secret: false };
+    try { cur = await api(`/api/chat/rooms/${room.id}/webhook`); } catch { /* ignore */ }
+    openModal(
+      `Webhook · #${room.name}`,
+      `<form id="wh-form" class="form-stack">
+        <div class="small muted">Sends an HMAC-signed <code>POST</code> (header <code>X-Sudut-Signature-256</code>) whenever a <strong>non-bot</strong> message lands in this room — zero polling, loop-safe.</div>
+        <label>Webhook URL <input type="url" name="webhook_url" value="${esc(cur.webhook_url || "")}" placeholder="https://your-agent.example/hook (blank disables)" /></label>
+        <label>Only trigger on mention (optional) <input type="text" name="webhook_mention" value="${esc(cur.webhook_mention || "")}" placeholder="e.g. @ai (leave blank for every human message)" maxlength="48" /></label>
+        <div class="small muted">${cur.has_secret ? "Signing secret is configured. Leave blank to keep it, or clear URL to disable." : "A fresh HMAC signing secret will be generated automatically when you save."}</div>
+        <div id="wh-secret-box" class="hidden vault-hint" style="justify-content:space-between;flex-wrap:wrap"></div>
+        <div class="modal-actions">
+          ${cur.webhook_url ? `<button type="button" id="wh-disable" class="btn danger">Disable</button>` : ""}
+          <button type="submit" class="btn primary">Save</button>
+        </div>
+      </form>`,
+      (root) => {
+        $("#wh-form", root).onsubmit = async (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          try {
+            const res = await api(`/api/chat/rooms/${room.id}/webhook`, {
+              method: "PUT",
+              body: { webhook_url: fd.get("webhook_url"), webhook_mention: fd.get("webhook_mention") },
+            });
+            if (res.webhook_secret) {
+              const box = $("#wh-secret-box", root);
+              box.classList.remove("hidden");
+              box.innerHTML = `<span>Secret (shown once): <code>${esc(res.webhook_secret)}</code></span><button type="button" class="btn xs" id="wh-copy-sec">Copy</button>`;
+              $("#wh-copy-sec", root).onclick = () => copyText(res.webhook_secret);
+              toast("Webhook saved — copy signing secret now");
+            } else {
+              closeModal();
+              toast(res.webhook_url ? "Webhook updated" : "Webhook disabled");
+            }
+          } catch (err) { toast(err.message); }
+        };
+        const dis = $("#wh-disable", root);
+        if (dis) dis.onclick = async () => {
+          await api(`/api/chat/rooms/${room.id}/webhook`, { method: "PUT", body: { webhook_url: "", webhook_mention: "" } });
+          closeModal();
+          toast("Webhook disabled");
+        };
+      }
+    );
+  }
+
   async function init() {
+    document.addEventListener("click", (ev) => {
+      const a = ev.target.closest?.("[data-wikilink-target]");
+      if (!a) return;
+      ev.preventDefault();
+      const kind = a.dataset.wikilinkType || "note";
+      const target = a.dataset.wikilinkTarget || "";
+      if (kind === "person") {
+        switchTab("people");
+        setTimeout(() => { const s = $("#people-search"); if (s) { s.value = target; s.dispatchEvent(new Event("input")); } }, 220);
+      } else if (kind === "task") {
+        switchTab("tasks");
+        toast(`Task #${target}`);
+      } else if (kind === "clip") {
+        state.clipKind = "secret";
+        switchTab("clips");
+        setTimeout(() => { const s = $("#clip-search"); if (s) { s.value = target; s.dispatchEvent(new Event("input")); } }, 220);
+      } else {
+        state.noteAuthor = "all";
+        switchTab("notes");
+        setTimeout(() => { const s = $("#note-search"); if (s) { s.value = target; s.dispatchEvent(new Event("input")); } }, 220);
+      }
+    });
     if (localStorage.getItem("portal_theme") === "light") document.body.classList.add("light");
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
     window.addEventListener("beforeinstallprompt", (ev) => {
