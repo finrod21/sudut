@@ -211,6 +211,20 @@ func (s *Store) deleteClip(id int64) error {
 
 // Notes / Journal
 
+func (s *Store) getNote(id int64) (Note, error) {
+	var n Note
+	var pinned int
+	err := s.db.QueryRow(`
+		SELECT id, note_date, title, body, tags, mood, energy, pinned, created_by, created_at, updated_at
+		FROM notes WHERE id = ?`, id).
+		Scan(&n.ID, &n.NoteDate, &n.Title, &n.Body, &n.Tags, &n.Mood, &n.Energy, &pinned, &n.CreatedBy, &n.CreatedAt, &n.UpdatedAt)
+	if err != nil {
+		return n, err
+	}
+	n.Pinned = pinned != 0
+	return n, nil
+}
+
 func (s *Store) listNotes(query, date, mood string, limit int) ([]Note, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 300

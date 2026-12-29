@@ -661,6 +661,22 @@ func (s *Store) deleteGift(id int64) error {
 
 // Debts / IOUs
 
+func (s *Store) getDebt(id int64) (Debt, error) {
+	var d Debt
+	var settled int
+	err := s.db.QueryRow(`
+		SELECT d.id, d.person_id, COALESCE(p.name, ''), d.direction, d.amount, d.currency, d.reason, d.happened_on, d.settled, d.settled_at, d.created_at
+		FROM debts d
+		LEFT JOIN people p ON p.id = d.person_id
+		WHERE d.id = ?`, id).
+		Scan(&d.ID, &d.PersonID, &d.PersonName, &d.Direction, &d.Amount, &d.Currency, &d.Reason, &d.HappenedOn, &settled, &d.SettledAt, &d.CreatedAt)
+	if err != nil {
+		return d, err
+	}
+	d.Settled = settled != 0
+	return d, nil
+}
+
 func (s *Store) listDebts(personID int64, onlyOpen bool) ([]Debt, error) {
 	var clauses []string
 	var args []any

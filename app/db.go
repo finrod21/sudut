@@ -440,15 +440,33 @@ CREATE TABLE IF NOT EXISTS friend_invites (
 );
 
 CREATE TABLE IF NOT EXISTS task_shares (
-	id         INTEGER PRIMARY KEY AUTOINCREMENT,
-	task_id    INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-	token_hash TEXT NOT NULL UNIQUE,
-	label      TEXT NOT NULL DEFAULT '',
-	expires_at TEXT NOT NULL DEFAULT '',
-	revoked    INTEGER NOT NULL DEFAULT 0,
-	created_at TEXT NOT NULL
+	id             INTEGER PRIMARY KEY AUTOINCREMENT,
+	task_id        INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+	token_hash     TEXT NOT NULL UNIQUE,
+	label          TEXT NOT NULL DEFAULT '',
+	allow_edit     INTEGER NOT NULL DEFAULT 0,
+	expires_at     TEXT NOT NULL DEFAULT '',
+	revoked        INTEGER NOT NULL DEFAULT 0,
+	last_edited_by TEXT NOT NULL DEFAULT '',
+	last_edited_at TEXT NOT NULL DEFAULT '',
+	created_at     TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_task_shares_task ON task_shares(task_id);
+
+CREATE TABLE IF NOT EXISTS item_shares (
+	id             INTEGER PRIMARY KEY AUTOINCREMENT,
+	item_type      TEXT NOT NULL,
+	item_id        INTEGER NOT NULL,
+	token_hash     TEXT NOT NULL UNIQUE,
+	label          TEXT NOT NULL DEFAULT '',
+	allow_edit     INTEGER NOT NULL DEFAULT 0,
+	expires_at     TEXT NOT NULL DEFAULT '',
+	revoked        INTEGER NOT NULL DEFAULT 0,
+	last_edited_by TEXT NOT NULL DEFAULT '',
+	last_edited_at TEXT NOT NULL DEFAULT '',
+	created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_item_shares_target ON item_shares(item_type, item_id);
 
 CREATE TABLE IF NOT EXISTS file_shares (
 	id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -610,6 +628,9 @@ CREATE INDEX IF NOT EXISTS idx_peer_outbox_pending ON peer_outbox(sent_at, next_
 		{"notes", "created_by", "TEXT NOT NULL DEFAULT ''"},
 		{"tasks", "created_by", "TEXT NOT NULL DEFAULT ''"},
 		{"tasks", "due_time", "TEXT NOT NULL DEFAULT ''"},
+		{"task_shares", "allow_edit", "INTEGER NOT NULL DEFAULT 0"},
+		{"task_shares", "last_edited_by", "TEXT NOT NULL DEFAULT ''"},
+		{"task_shares", "last_edited_at", "TEXT NOT NULL DEFAULT ''"},
 		{"money_tx", "created_by", "TEXT NOT NULL DEFAULT ''"},
 		{"files", "folder", "TEXT NOT NULL DEFAULT ''"},
 	}

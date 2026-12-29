@@ -12,17 +12,20 @@ import (
 )
 
 type TaskShare struct {
-	ID        int64  `json:"id"`
-	TaskID    int64  `json:"task_id"`
-	Label     string `json:"label"`
-	ExpiresAt string `json:"expires_at,omitempty"`
-	Revoked   bool   `json:"revoked"`
-	CreatedAt string `json:"created_at"`
+	ID           int64  `json:"id"`
+	TaskID       int64  `json:"task_id"`
+	Label        string `json:"label"`
+	AllowEdit    bool   `json:"allow_edit"`
+	ExpiresAt    string `json:"expires_at,omitempty"`
+	Revoked      bool   `json:"revoked"`
+	LastEditedBy string `json:"last_edited_by,omitempty"`
+	LastEditedAt string `json:"last_edited_at,omitempty"`
+	CreatedAt    string `json:"created_at"`
 }
 
 func (s *Store) listTaskShares(taskID int64) ([]TaskShare, error) {
 	rows, err := s.db.Query(
-		`SELECT id, task_id, label, expires_at, revoked, created_at FROM task_shares WHERE task_id = ? ORDER BY id DESC`,
+		`SELECT id, task_id, label, allow_edit, expires_at, revoked, last_edited_by, last_edited_at, created_at FROM task_shares WHERE task_id = ? ORDER BY id DESC`,
 		taskID,
 	)
 	if err != nil {
@@ -32,17 +35,18 @@ func (s *Store) listTaskShares(taskID int64) ([]TaskShare, error) {
 	out := []TaskShare{}
 	for rows.Next() {
 		var sh TaskShare
-		var rev int
-		if err := rows.Scan(&sh.ID, &sh.TaskID, &sh.Label, &sh.ExpiresAt, &rev, &sh.CreatedAt); err != nil {
+		var allowEdit, rev int
+		if err := rows.Scan(&sh.ID, &sh.TaskID, &sh.Label, &allowEdit, &sh.ExpiresAt, &rev, &sh.LastEditedBy, &sh.LastEditedAt, &sh.CreatedAt); err != nil {
 			return nil, err
 		}
+		sh.AllowEdit = allowEdit != 0
 		sh.Revoked = rev != 0
 		out = append(out, sh)
 	}
 	return out, rows.Err()
 }
 
-func (s *Store) createTaskShare(taskID int64, label string, expiresHours int) (TaskShare, string, error) {
+func (s *Store) createTaskShare(taskID int64, label string, allowEdit bool, expiresHours int) (TaskShare, string, error) {
 	if _, err := s.getTask(taskID); err != nil {
 		return TaskShare{}, "", err
 	}
@@ -59,14 +63,14 @@ func (s *Store) createTaskShare(taskID int64, label string, expiresHours int) (T
 	}
 	label = strings.TrimSpace(label)
 	res, err := s.db.Exec(
-		`INSERT INTO task_shares (task_id, token_hash, label, expires_at, revoked, created_at) VALUES (?, ?, ?, ?, 0, ?)`,
-		taskID, hash, label, exp, now,
+		`INSERT INTO task_shares (task_id, token_hash, label, allow_edit, expires_at, revoked, last_edited_by, last_edited_at, created_at) VALUES (?, ?, ?, ?, ?, 0, '', '', ?)`,
+		taskID, hash, label, boolInt(allowEdit), exp, now,
 	)
 	if err != nil {
 		return TaskShare{}, "", err
 	}
 	id, _ := res.LastInsertId()
-	return TaskShare{ID: id, TaskID: taskID, Label: label, ExpiresAt: exp, CreatedAt: now}, raw, nil
+	return TaskShare{ID: id, TaskID: taskID, Label: label, AllowEdit: allowEdit, ExpiresAt: exp, CreatedAt: now}, raw, nil
 }
 
 func (s *Store) revokeTaskShare(id int64) error {
@@ -83,14 +87,15 @@ func (s *Store) revokeTaskShare(id int64) error {
 func (s *Store) lookupActiveTaskShare(rawToken string) (TaskShare, Task, error) {
 	hash := hashAPIToken(strings.TrimSpace(rawToken))
 	var sh TaskShare
-	var rev int
+	var allowEdit, rev int
 	err := s.db.QueryRow(
-		`SELECT id, task_id, label, expires_at, revoked, created_at FROM task_shares WHERE token_hash = ?`,
+		`SELECT id, task_id, label, allow_edit, expires_at, revoked, last_edited_by, last_edited_at, created_at FROM task_shares WHERE token_hash = ?`,
 		hash,
-	).Scan(&sh.ID, &sh.TaskID, &sh.Label, &sh.ExpiresAt, &rev, &sh.CreatedAt)
+	).Scan(&sh.ID, &sh.TaskID, &sh.Label, &allowEdit, &sh.ExpiresAt, &rev, &sh.LastEditedBy, &sh.LastEditedAt, &sh.CreatedAt)
 	if err != nil {
 		return sh, Task{}, err
 	}
+	sh.AllowEdit = allowEdit != 0
 	sh.Revoked = rev != 0
 	if sh.Revoked {
 		return sh, Task{}, errors.New("revoked")
@@ -105,6 +110,14 @@ func (s *Store) lookupActiveTaskShare(rawToken string) (TaskShare, Task, error) 
 		return sh, Task{}, err
 	}
 	return sh, t, nil
+}
+
+func (s *Store) touchTaskShareEdited(id int64, editor string) {
+	ed := cleanGuestName(editor)
+	if ed == "" {
+		ed = "Guest"
+	}
+	_, _ = s.db.Exec(`UPDATE task_shares SET last_edited_by = ?, last_edited_at = ? WHERE id = ?`, ed, nowISO(), id)
 }
 
 func escapeICS(s string) string {
@@ -158,10 +171,11 @@ func (srv *Server) handleTaskShares(w http.ResponseWriter, r *http.Request, task
 	case http.MethodPost:
 		var body struct {
 			Label        string `json:"label"`
+			AllowEdit    bool   `json:"allow_edit"`
 			ExpiresHours int    `json:"expires_hours"`
 		}
 		_ = decodeBody(w, r, &body)
-		sh, raw, err := srv.store.createTaskShare(taskID, body.Label, body.ExpiresHours)
+		sh, raw, err := srv.store.createTaskShare(taskID, body.Label, body.AllowEdit, body.ExpiresHours)
 		if errors.Is(err, sql.ErrNoRows) {
 			writeErr(w, http.StatusNotFound, "task not found")
 			return
@@ -248,11 +262,60 @@ func (srv *Server) handlePublicTaskAPI(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(formatTaskICS(task)))
 		return
 	}
+	if r.Method == http.MethodPut {
+		if !sh.AllowEdit {
+			writeErr(w, http.StatusForbidden, "this share link is view-only")
+			return
+		}
+		var body struct {
+			Editor  string  `json:"editor"`
+			Title   *string `json:"title"`
+			Notes   *string `json:"notes"`
+			DueDate *string `json:"due_date"`
+			DueTime *string `json:"due_time"`
+			Done    *bool   `json:"done"`
+		}
+		if err := decodeBody(w, r, &body); err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid json")
+			return
+		}
+		if body.Title != nil && strings.TrimSpace(*body.Title) != "" {
+			task.Title = strings.TrimSpace(*body.Title)
+		}
+		if body.Notes != nil {
+			task.Notes = *body.Notes
+		}
+		if body.DueDate != nil {
+			task.DueDate = strings.TrimSpace(*body.DueDate)
+		}
+		if body.DueTime != nil {
+			task.DueTime = normalizeDueTime(*body.DueTime)
+		}
+		if body.Done != nil {
+			task.Done = *body.Done
+		}
+		updated, _, err := srv.store.updateTask(task.ID, task)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		editor := cleanGuestName(body.Editor)
+		if editor == "" {
+			editor = "Guest"
+		}
+		srv.store.touchTaskShareEdited(sh.ID, editor)
+		srv.sendPushAsync("✏️ Shared task edited", fmt.Sprintf("%s updated \"%s\"", editor, updated.Title), "/?tab=tasks")
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "task": updated, "last_edited_by": editor, "last_edited_at": nowISO()})
+		return
+	}
 	owner, _ := srv.store.getSetting("owner")
 	writeJSON(w, http.StatusOK, map[string]any{
-		"owner":      owner,
-		"label":      sh.Label,
-		"expires_at": sh.ExpiresAt,
+		"owner":          owner,
+		"label":          sh.Label,
+		"allow_edit":     sh.AllowEdit,
+		"expires_at":     sh.ExpiresAt,
+		"last_edited_by": sh.LastEditedBy,
+		"last_edited_at": sh.LastEditedAt,
 		"task": map[string]any{
 			"id":         task.ID,
 			"title":      task.Title,

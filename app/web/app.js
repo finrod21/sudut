@@ -1749,6 +1749,7 @@
                 <div class="small muted">${n.mood ? esc(n.mood) : ""}${n.energy ? ` · Energy ${n.energy}/5` : ""}</div>
               </div>
               <div class="card-actions">
+                <button class="btn sm ghost" data-share-note="${n.id}">Share</button>
                 <button class="btn sm ghost" data-copy-note="${n.id}">Copy</button>
                 <button class="btn sm ghost" data-edit-note="${n.id}">Edit</button>
               </div>
@@ -1778,6 +1779,7 @@
       clearTimeout(state.searchTimer);
       state.searchTimer = setTimeout(() => renderNotes(e.target.value), 180);
     };
+    $$("[data-share-note]", el).forEach((b) => (b.onclick = () => openItemShareModal("note", map.get(Number(b.dataset.shareNote)))));
     $$("[data-copy-note]", el).forEach((b) => (b.onclick = () => copyText(map.get(Number(b.dataset.copyNote)).body)));
     $$("[data-edit-note]", el).forEach((b) => (b.onclick = () => openNoteModal(map.get(Number(b.dataset.editNote)), () => renderNotes($("#note-search").value))));
   }
@@ -1804,11 +1806,13 @@
         <label>Body (Markdown supported) <textarea name="body" style="min-height:170px" placeholder="Write your note… (# heading, **bold**, - [ ] checklist, \`code\`)">${esc(n.body)}</textarea></label>
         <label class="check-label"><input type="checkbox" name="pinned" ${n.pinned ? "checked" : ""} /> Pin entry</label>
         <div class="modal-actions">
-          ${note ? `<button type="button" id="m-del" class="btn danger">Delete</button>` : ""}
+          ${note ? `<button type="button" id="m-share-note" class="btn">Share</button><button type="button" id="m-del" class="btn danger">Delete</button>` : ""}
           <button type="submit" class="btn primary">Save</button>
         </div>
       </form>`,
       (root) => {
+        const snBtn = $("#m-share-note", root);
+        if (snBtn) snBtn.onclick = () => openItemShareModal("note", note);
         $("#m-form", root).onsubmit = async (e) => {
           e.preventDefault();
           const fd = new FormData(e.target);
@@ -2793,7 +2797,8 @@
           </label>
         </form>
         <form id="ts-link-form" class="form-stack" style="gap:6px;padding-top:4px;border-top:1px solid var(--border)">
-          <div class="small muted">Create a read-only public link (works without an account):</div>
+          <div class="small muted">Create a shareable link (works without an account):</div>
+          <label class="check-label small"><input type="checkbox" name="allow_edit" /> Allow other party to edit (title, due date/time, notes, done)</label>
           <div class="quick-row">
             <input name="label" placeholder="Label (optional, e.g. for Budi)" />
             <select name="expires_hours" style="max-width:130px">
@@ -2810,7 +2815,12 @@
             <div class="small muted">Active public links (${activeShares.length}):</div>
             ${activeShares.map((s) => `
               <div class="row-between" style="padding:5px 8px;background:var(--surface-2);border-radius:8px">
-                <span class="small">${esc(s.label || "Shared link")}${s.expires_at ? ` · exp ${esc(s.expires_at.slice(0, 10))}` : ""}</span>
+                <span class="small">
+                  ${esc(s.label || "Shared link")}
+                  <span class="badge ${s.allow_edit ? "ok" : "low"}" style="margin-left:4px">${s.allow_edit ? "can edit" : "view only"}</span>
+                  ${s.expires_at ? ` · exp ${esc(s.expires_at.slice(0, 10))}` : ""}
+                  ${s.last_edited_by ? ` · edited by ${esc(s.last_edited_by)}` : ""}
+                </span>
                 <button type="button" class="btn xs danger" data-revoke-ts="${s.id}">Revoke</button>
               </div>`).join("")}
           </div>` : ""}
@@ -2835,7 +2845,11 @@
         const fd = new FormData(e.target);
         const created = await api(`/api/tasks/${task.id}/shares`, {
           method: "POST",
-          body: { label: String(fd.get("label") || ""), expires_hours: Number(fd.get("expires_hours") || 0) },
+          body: {
+            label: String(fd.get("label") || ""),
+            allow_edit: fd.get("allow_edit") === "on",
+            expires_hours: Number(fd.get("expires_hours") || 0),
+          },
         });
         toast("Share link created!");
         openTaskShareModal(task, created);
@@ -2844,6 +2858,121 @@
         await api(`/api/task-shares/${rb.dataset.revokeTs}`, { method: "DELETE" });
         toast("Link revoked");
         openTaskShareModal(task, null);
+      }));
+    });
+  }
+
+  async function openItemShareModal(itemType, item, createdInfo = null) {
+    if (!item) return;
+    const isNote = itemType === "note";
+    const [shares, rooms, me] = await Promise.all([
+      api(`/api/item-shares?type=${encodeURIComponent(itemType)}&id=${item.id}`).catch(() => []),
+      api("/api/chat/rooms").catch(() => []),
+      api("/api/auth/me").catch(() => ({})),
+    ]);
+    const publicBase = (createdInfo?.public_url || me?.public_url || location.origin).replace(/\/+$/, "");
+    const fullUrl = createdInfo ? (createdInfo.url || `${publicBase}${createdInfo.url_path}`) : "";
+    const qrSrc = fullUrl ? `/api/qr/render?size=480&text=${encodeURIComponent(fullUrl)}` : "";
+    const activeShares = (shares || []).filter((s) => !s.revoked);
+    const title = isNote ? (item.title || "Journal Entry") : `${item.person_name || "IOU"} · ${fmtMoney(item.amount, item.currency)} (${item.direction === "lent" ? "owes me" : "I owe"})`;
+    const shareText = isNote
+      ? `${title}\n${item.body || ""}${fullUrl ? "\n" + fullUrl : ""}`
+      : `IOU: ${item.person_name || ""} — ${item.direction === "lent" ? "owes me" : "I owe"} ${fmtMoney(item.amount, item.currency)}${item.reason ? ` (${item.reason})` : ""}${item.settled ? " [Settled]" : ""}${fullUrl ? "\n" + fullUrl : ""}`;
+
+    openModal(`Share ${isNote ? "Note" : "IOU"}`, `
+      <div class="form-stack">
+        <div style="padding:10px 12px;background:var(--surface-2);border:1px solid var(--border);border-radius:10px">
+          <div style="font-weight:600">${esc(title)}</div>
+          ${!isNote && item.reason ? `<div class="small muted">${esc(item.reason)}</div>` : ""}
+        </div>
+        ${fullUrl ? `
+          <div class="token-once" style="align-items:center;text-align:center">
+            <img src="${qrSrc}" alt="Share QR" style="width:150px;height:150px;border-radius:10px;background:#fff;padding:6px" />
+            <code class="small mono" style="word-break:break-all">${esc(fullUrl)}</code>
+            <div class="row" style="gap:6px;justify-content:center;flex-wrap:wrap">
+              <button type="button" class="btn sm primary" id="is-copy-link">Copy Link</button>
+              <button type="button" class="btn sm" id="is-copy-txt">Copy Text</button>
+              ${navigator.share ? `<button type="button" class="btn sm" id="is-native">Share…</button>` : ""}
+            </div>
+          </div>` : `
+          <div class="row" style="gap:6px;flex-wrap:wrap">
+            <button type="button" class="btn sm" id="is-copy-txt">Copy Text</button>
+            ${navigator.share ? `<button type="button" class="btn sm" id="is-native">Share…</button>` : ""}
+          </div>`}
+        <form id="is-chat-form" class="form-stack" style="gap:6px;padding-top:4px;border-top:1px solid var(--border)">
+          <label>Send to Chat room
+            <div class="quick-row">
+              <select name="room_id">
+                ${(rooms || []).map((r) => `<option value="${r.id}">${r.is_peer ? "🌐 " : ""}#${esc(r.name)}</option>`).join("")}
+              </select>
+              <button type="submit" class="btn sm primary">Send</button>
+            </div>
+          </label>
+        </form>
+        <form id="is-link-form" class="form-stack" style="gap:6px;padding-top:4px;border-top:1px solid var(--border)">
+          <div class="small muted">Create a shareable link (works without an account):</div>
+          <label class="check-label small"><input type="checkbox" name="allow_edit" /> Allow other party to edit${isNote ? "" : " (amount, reason, date, settled — direction locked)"}</label>
+          <div class="quick-row">
+            <input name="label" placeholder="Label (optional, e.g. for Budi)" />
+            <select name="expires_hours" style="max-width:130px">
+              <option value="0">No expiry</option>
+              <option value="24">24 hours</option>
+              <option value="168">7 days</option>
+              <option value="720">30 days</option>
+            </select>
+            <button type="submit" class="btn sm">Create Link</button>
+          </div>
+        </form>
+        ${activeShares.length ? `
+          <div class="grid" style="gap:5px">
+            <div class="small muted">Active share links (${activeShares.length}):</div>
+            ${activeShares.map((s) => `
+              <div class="row-between" style="padding:5px 8px;background:var(--surface-2);border-radius:8px">
+                <span class="small">
+                  ${esc(s.label || "Shared link")}
+                  <span class="badge ${s.allow_edit ? "ok" : "low"}" style="margin-left:4px">${s.allow_edit ? "can edit" : "view only"}</span>
+                  ${s.expires_at ? ` · exp ${esc(s.expires_at.slice(0, 10))}` : ""}
+                  ${s.last_edited_by ? ` · edited by ${esc(s.last_edited_by)}` : ""}
+                </span>
+                <button type="button" class="btn xs danger" data-revoke-is="${s.id}">Revoke</button>
+              </div>`).join("")}
+          </div>` : ""}
+      </div>
+    `, (root) => {
+      if ($("#is-copy-link", root)) $("#is-copy-link", root).onclick = () => copyText(fullUrl);
+      if ($("#is-copy-txt", root)) $("#is-copy-txt", root).onclick = () => copyText(shareText);
+      if ($("#is-native", root)) $("#is-native", root).onclick = () => navigator.share({ title, text: shareText, url: fullUrl || undefined }).catch(() => {});
+      const chatForm = $("#is-chat-form", root);
+      if (chatForm) chatForm.onsubmit = async (e) => {
+        e.preventDefault();
+        const rid = Number(new FormData(e.target).get("room_id") || 0);
+        if (!rid) { toast("No chat room available"); return; }
+        await api("/api/chat/messages", {
+          method: "POST",
+          body: { room_id: rid, sender: state.chatSender || state.owner || "Me", body: shareText },
+        });
+        toast("Sent to chat!");
+      };
+      $("#is-link-form", root).onsubmit = async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const created = await api("/api/item-shares", {
+          method: "POST",
+          body: {
+            item_type: itemType,
+            item_id: item.id,
+            label: String(fd.get("label") || ""),
+            allow_edit: fd.get("allow_edit") === "on",
+            expires_hours: Number(fd.get("expires_hours") || 0),
+          },
+        });
+        toast("Share link created!");
+        openItemShareModal(itemType, item, created);
+      };
+      $$("[data-revoke-is]", root).forEach((rb) => (rb.onclick = async () => {
+        await api(`/api/item-shares/${rb.dataset.revokeIs}`, { method: "DELETE" });
+        toast("Link revoked");
+        openItemShareModal(itemType, item, null);
       }));
     });
   }
@@ -3346,6 +3475,7 @@
                   <div class="small muted">${esc(d.happened_on)}${d.reason ? ` — ${esc(d.reason)}` : ""}</div>
                 </div>
                 <div class="card-actions">
+                  <button class="btn sm ghost" data-share-debt="${d.id}">Share</button>
                   <button class="btn sm ${d.settled ? "ghost" : "ok"}" data-settle="${d.id}">${d.settled ? "Reopen" : "Settle"}</button>
                   <button class="btn sm danger" data-del-d="${d.id}">✕</button>
                 </div>
@@ -3354,6 +3484,7 @@
       </div>
     `;
     $$("[data-df]", el).forEach((b) => (b.onclick = () => { state.debtFilter = b.dataset.df; renderDebts(); }));
+    $$("[data-share-debt]", el).forEach((b) => (b.onclick = () => openItemShareModal("debt", map.get(Number(b.dataset.shareDebt)))));
     $$("[data-jump-person]", el).forEach((n) => (n.onclick = () => { state.personTab = "debts"; switchTab("person-detail", { personId: Number(n.dataset.jumpPerson) }); }));
     $$("[data-settle]", el).forEach((b) => (b.onclick = async () => {
       const d = map.get(Number(b.dataset.settle));

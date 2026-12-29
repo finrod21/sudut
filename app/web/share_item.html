@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <meta name="robots" content="noindex,nofollow,noarchive" />
+  <meta name="theme-color" content="#080b12" />
+  <link rel="icon" type="image/png" href="/icon-192.png" />
+  <title>Shared Item — Sudut</title>
+  <style>
+    :root { --bg:#080b12; --surface:#101726; --surface-2:#162033; --border:rgba(148,163,184,.18); --text:#edf2f7; --muted:#94a3b8; --accent:#60a5fa; --ok:#34d399; --warn:#f59e0b; --danger:#f87171; }
+    * { box-sizing:border-box; }
+    body { margin:0; min-height:100vh; display:grid; place-items:center; padding:18px; background:var(--bg); color:var(--text); font-family:ui-sans-serif,system-ui,-apple-system,sans-serif; }
+    .card { width:100%; max-width:520px; background:var(--surface); border:1px solid var(--border); border-radius:18px; padding:22px; display:flex; flex-direction:column; gap:12px; box-shadow:0 24px 64px rgba(0,0,0,.45); }
+    .eyebrow { font-size:11.5px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; color:var(--accent); display:flex; justify-content:space-between; gap:8px; align-items:center; flex-wrap:wrap; }
+    .mode-pill { font-size:10.5px; padding:2px 8px; border-radius:999px; border:1px solid var(--border); background:var(--surface-2); color:var(--muted); text-transform:uppercase; }
+    .mode-pill.edit { color:var(--ok); border-color:rgba(52,211,153,.4); background:rgba(52,211,153,.1); }
+    h1 { margin:0; font-size:21px; line-height:1.25; }
+    .amount { font-size:28px; font-weight:800; letter-spacing:-.02em; }
+    .amount.owed { color:var(--ok); }
+    .amount.owe { color:var(--warn); }
+    .pills { display:flex; gap:6px; flex-wrap:wrap; }
+    .pill { font-size:12px; padding:3px 9px; border-radius:999px; background:var(--surface-2); border:1px solid var(--border); color:var(--muted); }
+    .pill.ok { color:var(--ok); border-color:rgba(52,211,153,.35); }
+    .body-box { white-space:pre-wrap; font-size:14px; color:#cbd5e1; background:var(--surface-2); border:1px solid var(--border); border-radius:10px; padding:12px; line-height:1.55; }
+    label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--muted); }
+    input, textarea, select { width:100%; background:var(--surface-2); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:8px 11px; font:inherit; outline:none; }
+    input:focus, textarea:focus { border-color:var(--accent); }
+    textarea { min-height:150px; resize:vertical; }
+    .row2 { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+    .check { flex-direction:row; align-items:center; gap:8px; color:var(--text); font-size:13.5px; }
+    .check input { width:auto; }
+    .actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:4px; }
+    .btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:9px 14px; border-radius:10px; font:inherit; font-size:13.5px; font-weight:650; border:1px solid var(--border); background:var(--surface-2); color:var(--text); cursor:pointer; flex:1; }
+    .btn.primary { background:linear-gradient(135deg,#34d399,#10b981); border-color:transparent; color:#032217; }
+    .status { font-size:12.5px; color:var(--ok); min-height:16px; }
+    .status.err { color:var(--danger); }
+    .foot { font-size:11.5px; color:var(--muted); text-align:center; }
+  </style>
+</head>
+<body>
+  <main class="card" id="app"><div class="eyebrow">Loading…</div></main>
+  <script>
+    const tok = location.pathname.replace(/^\/r\/s\//, "").replace(/\/+$/, "");
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+    const savedName = () => { try { return localStorage.getItem("sudut_guest_editor") || ""; } catch { return ""; } };
+    const saveName = (v) => { try { if (v) localStorage.setItem("sudut_guest_editor", v); } catch {} };
+    const fmtMoney = (amt, cur) => `${cur || "IDR"} ${Number(amt || 0).toLocaleString("en-US")}`;
+
+    async function load() {
+      const r = await fetch("/api/public/chat/s/" + encodeURIComponent(tok));
+      if (!r.ok) {
+        document.getElementById("app").innerHTML = `<div class="eyebrow">Unavailable</div><h1>Link expired or revoked</h1>`;
+        return;
+      }
+      const d = await r.json();
+      const edited = d.last_edited_by ? `Last edited by ${esc(d.last_edited_by)}${d.last_edited_at ? " · " + esc(d.last_edited_at.slice(0, 16).replace("T", " ")) : ""}` : "";
+      const modePill = `<span class="mode-pill${d.allow_edit ? " edit" : ""}">${d.allow_edit ? "Can edit" : "View only"}</span>`;
+
+      if (d.item_type === "note") {
+        const n = d.note || {};
+        document.title = (n.title || "Shared Note") + " — Sudut";
+        if (d.allow_edit) {
+          document.getElementById("app").innerHTML = `
+            <div class="eyebrow"><span>Shared note · ${esc(d.owner)}</span>${modePill}</div>
+            <form id="f" class="card" style="padding:0;border:0;box-shadow:none;background:none;gap:10px">
+              <label>Your name (shown in edit log)<input name="editor" value="${esc(savedName())}" placeholder="e.g. Budi" /></label>
+              <label>Title<input name="title" value="${esc(n.title || "")}" placeholder="Note title" /></label>
+              <label>Note<textarea name="body">${esc(n.body || "")}</textarea></label>
+              <label>Tags<input name="tags" value="${esc(n.tags || "")}" placeholder="tag1, tag2" /></label>
+              <div class="status" id="st"></div>
+              <div class="actions"><button type="submit" class="btn primary">Save changes</button></div>
+            </form>
+            ${edited ? `<div class="foot">${edited}</div>` : ""}
+            <div class="foot">Shared with edit consent via Sudut</div>
+          `;
+          document.getElementById("f").onsubmit = async (e) => {
+            e.preventDefault();
+            const fd = new FormData(e.target);
+            const editor = String(fd.get("editor") || "").trim();
+            saveName(editor);
+            const res = await fetch("/api/public/chat/s/" + encodeURIComponent(tok), {
+              method: "PUT", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ editor, title: fd.get("title"), body: fd.get("body"), tags: fd.get("tags") }),
+            });
+            const st = document.getElementById("st");
+            if (res.ok) { st.className = "status"; st.textContent = "Saved! Owner notified."; }
+            else { st.className = "status err"; st.textContent = "Could not save changes."; }
+          };
+        } else {
+          document.getElementById("app").innerHTML = `
+            <div class="eyebrow"><span>Shared note · ${esc(d.owner)}</span>${modePill}</div>
+            <h1>${esc(n.title || "Note")}</h1>
+            <div class="pills"><span class="pill">${esc(n.note_date || "")}</span>${n.tags ? `<span class="pill">${esc(n.tags)}</span>` : ""}</div>
+            <div class="body-box">${esc(n.body || "")}</div>
+            <div class="actions"><button type="button" class="btn" id="cp">Copy note</button></div>
+            ${edited ? `<div class="foot">${edited}</div>` : ""}
+            <div class="foot">Shared privately via Sudut</div>
+          `;
+          document.getElementById("cp").onclick = async () => { try { await navigator.clipboard.writeText(n.body || ""); document.getElementById("cp").textContent = "Copied!"; } catch {} };
+        }
+        return;
+      }
+
+      // Debt / IOU
+      const db = d.debt || {};
+      const guestOwes = db.direction === "lent"; // from owner's perspective: lent means guest owes owner
+      document.title = "Shared IOU — Sudut";
+      const relLabel = guestOwes ? `You owe ${d.owner}` : `${d.owner} owes you`;
+      if (d.allow_edit) {
+        document.getElementById("app").innerHTML = `
+          <div class="eyebrow"><span>Shared IOU · ${esc(relLabel)}</span>${modePill}</div>
+          <form id="f" class="card" style="padding:0;border:0;box-shadow:none;background:none;gap:10px">
+            <label>Your name (shown in edit log)<input name="editor" value="${esc(savedName())}" placeholder="e.g. Budi" /></label>
+            <div class="row2">
+              <label>Amount<input name="amount" type="number" step="any" min="0" value="${Number(db.amount || 0)}" required /></label>
+              <label>Currency<input name="currency" value="${esc(db.currency || "IDR")}" /></label>
+            </div>
+            <label>Date<input name="happened_on" type="date" value="${esc(db.happened_on || "")}" /></label>
+            <label>Reason / note<textarea name="reason" style="min-height:80px">${esc(db.reason || "")}</textarea></label>
+            <label class="check"><input type="checkbox" name="settled"${db.settled ? " checked" : ""} /> Mark as settled</label>
+            <div class="status" id="st"></div>
+            <div class="actions"><button type="submit" class="btn primary">Save changes</button></div>
+          </form>
+          ${edited ? `<div class="foot">${edited}</div>` : ""}
+          <div class="foot">Direction (${esc(relLabel)}) can only be changed by the owner.</div>
+        `;
+        document.getElementById("f").onsubmit = async (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          const editor = String(fd.get("editor") || "").trim();
+          saveName(editor);
+          const res = await fetch("/api/public/chat/s/" + encodeURIComponent(tok), {
+            method: "PUT", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              editor,
+              amount: Number(fd.get("amount") || 0),
+              currency: String(fd.get("currency") || "IDR"),
+              happened_on: String(fd.get("happened_on") || ""),
+              reason: String(fd.get("reason") || ""),
+              settled: fd.get("settled") === "on",
+            }),
+          });
+          const st = document.getElementById("st");
+          if (res.ok) { st.className = "status"; st.textContent = "Saved! Owner notified."; }
+          else { st.className = "status err"; st.textContent = "Could not save changes."; }
+        };
+      } else {
+        document.getElementById("app").innerHTML = `
+          <div class="eyebrow"><span>Shared IOU · ${esc(relLabel)}</span>${modePill}</div>
+          <div class="amount ${guestOwes ? "owe" : "owed"}">${esc(fmtMoney(db.amount, db.currency))}</div>
+          <div class="pills">
+            <span class="pill">${esc(db.happened_on || "")}</span>
+            ${db.settled ? `<span class="pill ok">✓ Settled</span>` : `<span class="pill">Open</span>`}
+          </div>
+          ${db.reason ? `<div class="body-box">${esc(db.reason)}</div>` : ""}
+          ${edited ? `<div class="foot">${edited}</div>` : ""}
+          <div class="foot">Shared privately via Sudut</div>
+        `;
+      }
+    }
+    load();
+  </script>
+</body>
+</html>

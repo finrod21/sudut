@@ -18,7 +18,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-const portalVersion = "3.8.4"
+const portalVersion = "3.9.0"
 
 //go:embed web/*
 var webFS embed.FS
@@ -187,6 +187,8 @@ func main() {
 	mux.HandleFunc("/api/tasks", srv.requireScope("tasks:read", "tasks:write", srv.handleTasks))
 	mux.HandleFunc("/api/tasks/", srv.requireScope("tasks:read", "tasks:write", srv.handleTaskByID))
 	mux.HandleFunc("/api/task-shares/", srv.requireScope("tasks:read", "tasks:write", srv.handleTaskShareRevoke))
+	mux.HandleFunc("/api/item-shares", srv.requireAuth(srv.handleItemShares))
+	mux.HandleFunc("/api/item-shares/", srv.requireAuth(srv.handleItemShareByID))
 	mux.HandleFunc("/api/habits", srv.requireAuth(srv.handleHabits))
 	mux.HandleFunc("/api/habits/", srv.requireAuth(srv.handleHabitByID))
 
