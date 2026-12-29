@@ -1,4 +1,4 @@
-const CACHE = "sudut-shell-v53";
+const CACHE = "sudut-shell-v54";
 const SHELL = ["/", "/style.css", "/app.js", "/manifest.json", "/icon.svg", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/ring-call.mp3", "/ring-alert.mp3"];
 
 self.addEventListener("install", (e) => {
@@ -25,7 +25,7 @@ self.addEventListener("fetch", (e) => {
         caches.open(CACHE).then((c) => c.put(e.request, clone));
         return res;
       })
-      .catch(() => caches.match(e.request))
+      .catch(() => e.request.mode === "navigate" ? caches.match("/") : caches.match(e.request))
   );
 });
 

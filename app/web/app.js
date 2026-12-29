@@ -248,6 +248,7 @@
     const body = $("#modal-body");
     body.innerHTML = html;
     $("#modal-backdrop").classList.remove("hidden");
+    try { if (!(history.state && history.state.sudutOverlay)) history.pushState({ ...(history.state || {}), sudutOverlay: true }, ""); } catch {}
     if (onMount) onMount(body);
   }
   function closeModal() {
@@ -352,7 +353,42 @@
     switchTab(state.tab);
   }
 
+  const VALID_TABS = new Set(["home", "calendar", "limits", "people", "person-detail", "notes", "clips", "bookmarks", "qr", "tasks", "money", "debts", "chat", "files", "settings"]);
+  function tabToPath(tab, opts = {}) {
+    if (tab === "home") return "/";
+    if (tab === "person-detail") {
+      const pid = opts.personId || state.activePersonId;
+      return pid ? `/people/${pid}` : "/people";
+    }
+    if (tab === "chat") {
+      const rid = opts.roomId || state.chatRoomId;
+      return rid ? `/chat/${rid}` : "/chat";
+    }
+    return `/${tab}`;
+  }
+  function parseRouteFromURL() {
+    const qp = new URLSearchParams(location.search);
+    if (qp.get("tab")) {
+      const t = qp.get("tab");
+      return {
+        tab: VALID_TABS.has(t) ? t : "home",
+        roomId: Number(qp.get("room")) || 0,
+        personId: Number(qp.get("person")) || 0,
+      };
+    }
+    const segs = location.pathname.replace(/^\/+|\/+$/g, "").split("/").filter(Boolean);
+    if (!segs.length) return { tab: "home", roomId: 0, personId: 0 };
+    if (segs[0] === "people" && segs[1] && /^\d+$/.test(segs[1])) {
+      return { tab: "person-detail", roomId: 0, personId: Number(segs[1]) };
+    }
+    if (segs[0] === "chat") {
+      return { tab: "chat", roomId: segs[1] && /^\d+$/.test(segs[1]) ? Number(segs[1]) : 0, personId: 0 };
+    }
+    return { tab: VALID_TABS.has(segs[0]) ? segs[0] : "home", roomId: 0, personId: 0 };
+  }
+
   function switchTab(tab, opts = {}) {
+    if (!VALID_TABS.has(tab)) tab = "home";
     state.tab = tab;
     if (tab !== "chat") {
       globalChatHandler = null;
@@ -360,6 +396,17 @@
       state.chatES = null;
     }
     if (tab !== "person-detail") state.activePersonId = null;
+    else if (opts.personId) state.activePersonId = Number(opts.personId);
+    if (tab === "chat" && opts.roomId) state.chatRoomId = Number(opts.roomId);
+    if (!opts.fromPop) {
+      const nextPath = tabToPath(tab, opts);
+      if (location.pathname !== nextPath || location.search) {
+        try {
+          if (opts.replace) history.replaceState({ tab, personId: state.activePersonId, roomId: state.chatRoomId }, "", nextPath);
+          else history.pushState({ tab, personId: state.activePersonId, roomId: state.chatRoomId }, "", nextPath);
+        } catch {}
+      }
+    }
     document.body.classList.toggle("chat-active", tab === "chat");
     $$("[data-tab], [data-sheet-tab]").forEach((b) => {
       const target = tab === "person-detail" ? "people" : tab;
@@ -389,6 +436,24 @@
     else if (tab === "chat") renderChat();
     else if (tab === "files") renderFiles();
     else if (tab === "settings") renderSettings();
+  }
+
+  function compactClipRowHTML(c) {
+    const isSecret = c.is_secret || c.kind === "secret";
+    const preview = isSecret
+      ? "••••••••••••••••"
+      : String(c.content || "").replace(/\s+/g, " ").trim().slice(0, 140);
+    return `
+      <div class="card compact-clip${c.pinned ? " pinned" : ""}">
+        <div class="compact-clip-main">
+          <div class="compact-clip-title">${c.pinned ? "📌 " : ""}${isSecret ? "🔒 " : ""}${esc(c.title || c.kind)} <span class="badge low" style="margin-left:4px">${esc(c.kind)}</span></div>
+          <div class="small muted compact-clip-snippet${(c.kind === "cmd" || c.kind === "code") && !isSecret ? " mono" : ""}">${esc(preview)}${!isSecret && String(c.content || "").length > 140 ? "…" : ""}</div>
+        </div>
+        <div class="card-actions">
+          <button class="btn sm primary" data-copy-clip="${c.id}">Copy</button>
+          <button class="btn sm ghost" data-edit-clip="${c.id}">Edit</button>
+        </div>
+      </div>`;
   }
 
   function clipCardHTML(c) {
@@ -896,10 +961,10 @@
         <div class="card">
           <div class="section-head"><h3>Today's Journal</h3><button class="btn sm primary" id="home-new-note">+ Entry</button></div>
           ${(data.today_notes || []).length
-            ? data.today_notes.map((n) => `
-                <div class="timeline-item">
+            ? data.today_notes.slice(0, 3).map((n) => `
+                <div class="timeline-item" style="cursor:pointer" data-goto="notes">
                   <strong>${n.mood ? esc(MOODS[n.mood] || "") + " " : ""}${esc(n.title || "Entry")}</strong>
-                  <div class="md-body small">${renderMD(n.body)}</div>
+                  <div class="md-body small note-clamp">${renderMD(n.body)}</div>
                 </div>`).join("")
             : `<div class="small muted">Nothing written yet for ${esc(data.today)}.</div>`}
         </div>
@@ -908,7 +973,7 @@
       <div>
         <div class="section-head"><h3>Latest Clips</h3><button class="btn sm ghost" data-goto="clips">All →</button></div>
         <div class="grid cols-2">
-          ${(data.clips || []).length ? data.clips.map(clipCardHTML).join("") : `<div class="card empty">No clips saved yet.</div>`}
+          ${(data.clips || []).length ? data.clips.slice(0, 4).map(compactClipRowHTML).join("") : `<div class="card empty">No clips saved yet.</div>`}
         </div>
       </div>
     `;
@@ -5538,7 +5603,10 @@
       localStorage.setItem("portal_theme", document.body.classList.contains("light") ? "light" : "dark");
     };
     const closeMoreSheet = () => $("#more-sheet-backdrop")?.classList.add("hidden");
-    const openMoreSheet = () => $("#more-sheet-backdrop")?.classList.remove("hidden");
+    const openMoreSheet = () => {
+      $("#more-sheet-backdrop")?.classList.remove("hidden");
+      try { if (!(history.state && history.state.sudutOverlay)) history.pushState({ ...(history.state || {}), sudutOverlay: true }, ""); } catch {}
+    };
 
     $("#logout-btn").onclick = doLogout;
     $("#mobile-logout-btn").onclick = doLogout;
@@ -5572,9 +5640,26 @@
 
     setInterval(tickCountdowns, 1000);
 
-    const qp = new URLSearchParams(location.search);
-    if (qp.get("tab")) state.tab = qp.get("tab");
-    if (qp.get("room")) state.chatRoomId = Number(qp.get("room")) || 0;
+    const qpRoute = parseRouteFromURL();
+    state.tab = qpRoute.tab;
+    if (qpRoute.roomId) state.chatRoomId = qpRoute.roomId;
+    if (qpRoute.personId) state.activePersonId = qpRoute.personId;
+
+    window.addEventListener("popstate", () => {
+      const modalBd = $("#modal-backdrop");
+      const sheetBd = $("#more-sheet-backdrop");
+      if (modalBd && !modalBd.classList.contains("hidden")) {
+        modalBd.classList.add("hidden");
+        return;
+      }
+      if (sheetBd && !sheetBd.classList.contains("hidden")) {
+        sheetBd.classList.add("hidden");
+        return;
+      }
+      const next = parseRouteFromURL();
+      if (next.roomId) state.chatRoomId = next.roomId;
+      switchTab(next.tab, { personId: next.personId, roomId: next.roomId, fromPop: true });
+    });
 
     const me = await api("/api/auth/me").catch(() => ({ authenticated: false }));
     if (me.version) {

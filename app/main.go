@@ -18,7 +18,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-const portalVersion = "3.9.0"
+const portalVersion = "3.9.1"
 
 //go:embed web/*
 var webFS embed.FS
@@ -233,7 +233,19 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	mux.Handle("/", http.FileServer(http.FS(sub)))
+	fileSrv := http.FileServer(http.FS(sub))
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		if p != "/" && !strings.Contains(p, ".") && !strings.HasPrefix(p, "/api/") && !strings.HasPrefix(p, "/r/") {
+			if data, err := fs.ReadFile(sub, "index.html"); err == nil {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.Header().Set("Cache-Control", "no-cache, must-revalidate")
+				_, _ = w.Write(data)
+				return
+			}
+		}
+		fileSrv.ServeHTTP(w, r)
+	})
 
 	httpSrv := &http.Server{
 		Addr:         *addr,
