@@ -423,9 +423,14 @@
   }
 
   function taskRowHTML(t) {
-    const isOverdue = !t.done && t.due_date && t.due_date < todayISO();
-    const dueBadge = t.due_date
-      ? `<span class="badge ${isOverdue ? "high" : "warn"}">${isOverdue ? "Overdue · " : ""}${esc(t.due_date)}</span>`
+    const now = new Date();
+    const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    const isOverdue = !t.done && t.due_date && (
+      t.due_date < todayISO() || (t.due_date === todayISO() && t.due_time && t.due_time < hhmm)
+    );
+    const dueLabel = [t.due_date, t.due_time].filter(Boolean).join(" ");
+    const dueBadge = dueLabel
+      ? `<span class="badge ${isOverdue ? "high" : "warn"}">${isOverdue ? "Overdue · " : ""}${esc(dueLabel)}</span>`
       : "";
     const prioBadge = t.priority === "high" ? `<span class="badge high">High</span>` : t.priority === "low" ? `<span class="badge low">Low</span>` : "";
     const recBadge = t.recurrence && t.recurrence !== "none" ? `<span class="badge">↻ ${esc(t.recurrence)}</span>` : "";
@@ -438,7 +443,10 @@
           ${t.notes ? `<div class="small muted">${esc(t.notes)}</div>` : ""}
           <div class="row" style="gap:4px;margin-top:3px">${dueBadge}${prioBadge}${recBadge}${personBadge}</div>
         </div>
-        <button class="btn sm ghost" data-edit-task="${t.id}">Edit</button>
+        <div class="row" style="gap:4px;flex-shrink:0">
+          <button type="button" class="btn sm ghost" data-share-task="${t.id}" title="Share task">Share</button>
+          <button type="button" class="btn sm ghost" data-edit-task="${t.id}">Edit</button>
+        </div>
       </div>`;
   }
 
@@ -2683,7 +2691,8 @@
     el.innerHTML = `
       <form id="quick-task-form" class="card quick-row">
         <input id="qt-title" type="text" placeholder="Quick add task…" required />
-        <input id="qt-due" type="date" style="max-width:155px" />
+        <input id="qt-due" type="date" style="max-width:150px" />
+        <input id="qt-time" type="time" style="max-width:118px" title="Due time (HH:MM)" />
         <button type="submit" class="btn primary">Add</button>
       </form>
       <div class="toolbar">
@@ -2696,7 +2705,7 @@
     `;
     $("#quick-task-form").onsubmit = async (e) => {
       e.preventDefault();
-      await api("/api/tasks", { method: "POST", body: { title: $("#qt-title").value, due_date: $("#qt-due").value } });
+      await api("/api/tasks", { method: "POST", body: { title: $("#qt-title").value, due_date: $("#qt-due").value, due_time: $("#qt-time").value } });
       toast("Task added");
       renderTasks();
     };
@@ -2722,18 +2731,136 @@
         if (t) openTaskModal(t, refresh);
       };
     });
+    $$("[data-share-task]", root).forEach((b) => {
+      b.onclick = () => {
+        const t = map.get(Number(b.dataset.shareTask));
+        if (t) openTaskShareModal(t);
+      };
+    });
+  }
+
+  function formatTaskShareText(t, linkUrl = "") {
+    const due = [t.due_date, t.due_time].filter(Boolean).join(" ");
+    const parts = [`${t.done ? "☑" : "☐"} ${t.title}`];
+    if (due) parts[0] += ` — Due ${due}`;
+    if (t.priority && t.priority !== "normal") parts[0] += ` (${t.priority})`;
+    if (t.notes) parts.push(t.notes.trim());
+    if (linkUrl) parts.push(linkUrl);
+    return parts.join("\n");
+  }
+
+  async function openTaskShareModal(task, createdInfo = null) {
+    const [shares, rooms, me] = await Promise.all([
+      api(`/api/tasks/${task.id}/shares`).catch(() => []),
+      api("/api/chat/rooms").catch(() => []),
+      api("/api/auth/me").catch(() => ({})),
+    ]);
+    const publicBase = (createdInfo?.public_url || me?.public_url || location.origin).replace(/\/+$/, "");
+    const fullUrl = createdInfo ? (createdInfo.url || `${publicBase}${createdInfo.url_path}`) : "";
+    const qrSrc = fullUrl ? `/api/qr/render?size=480&text=${encodeURIComponent(fullUrl)}` : "";
+    const shareText = formatTaskShareText(task, fullUrl);
+    const activeShares = (shares || []).filter((s) => !s.revoked);
+    const dueLabel = [task.due_date, task.due_time].filter(Boolean).join(" ");
+    openModal(`Share Task`, `
+      <div class="form-stack">
+        <div style="padding:10px 12px;background:var(--surface-2);border:1px solid var(--border);border-radius:10px">
+          <div style="font-weight:600">${esc(task.title)}</div>
+          <div class="small muted">${dueLabel ? `Due ${esc(dueLabel)} · ` : ""}${esc(task.priority || "normal")}</div>
+        </div>
+        ${fullUrl ? `
+          <div class="token-once" style="align-items:center;text-align:center">
+            <img src="${qrSrc}" alt="Task share QR" style="width:150px;height:150px;border-radius:10px;background:#fff;padding:6px" />
+            <code class="small mono" style="word-break:break-all">${esc(fullUrl)}</code>
+            <div class="row" style="gap:6px;justify-content:center;flex-wrap:wrap">
+              <button type="button" class="btn sm primary" id="ts-copy-link">Copy Link</button>
+              <button type="button" class="btn sm" id="ts-copy-txt">Copy Text</button>
+              ${navigator.share ? `<button type="button" class="btn sm" id="ts-native">Share…</button>` : ""}
+            </div>
+          </div>` : `
+          <div class="row" style="gap:6px;flex-wrap:wrap">
+            <button type="button" class="btn sm" id="ts-copy-txt">Copy Text</button>
+            <a class="btn sm" href="/api/tasks/${task.id}/ics">📅 Export .ics</a>
+            ${navigator.share ? `<button type="button" class="btn sm" id="ts-native">Share…</button>` : ""}
+          </div>`}
+        <form id="ts-chat-form" class="form-stack" style="gap:6px;padding-top:4px;border-top:1px solid var(--border)">
+          <label>Send to Chat room
+            <div class="quick-row">
+              <select name="room_id">
+                ${(rooms || []).map((r) => `<option value="${r.id}">${r.is_peer ? "🌐 " : ""}#${esc(r.name)}</option>`).join("")}
+              </select>
+              <button type="submit" class="btn sm primary">Send</button>
+            </div>
+          </label>
+        </form>
+        <form id="ts-link-form" class="form-stack" style="gap:6px;padding-top:4px;border-top:1px solid var(--border)">
+          <div class="small muted">Create a read-only public link (works without an account):</div>
+          <div class="quick-row">
+            <input name="label" placeholder="Label (optional, e.g. for Budi)" />
+            <select name="expires_hours" style="max-width:130px">
+              <option value="0">No expiry</option>
+              <option value="24">24 hours</option>
+              <option value="168">7 days</option>
+              <option value="720">30 days</option>
+            </select>
+            <button type="submit" class="btn sm">Create Link</button>
+          </div>
+        </form>
+        ${activeShares.length ? `
+          <div class="grid" style="gap:5px">
+            <div class="small muted">Active public links (${activeShares.length}):</div>
+            ${activeShares.map((s) => `
+              <div class="row-between" style="padding:5px 8px;background:var(--surface-2);border-radius:8px">
+                <span class="small">${esc(s.label || "Shared link")}${s.expires_at ? ` · exp ${esc(s.expires_at.slice(0, 10))}` : ""}</span>
+                <button type="button" class="btn xs danger" data-revoke-ts="${s.id}">Revoke</button>
+              </div>`).join("")}
+          </div>` : ""}
+      </div>
+    `, (root) => {
+      if ($("#ts-copy-link", root)) $("#ts-copy-link", root).onclick = () => copyText(fullUrl);
+      if ($("#ts-copy-txt", root)) $("#ts-copy-txt", root).onclick = () => copyText(shareText);
+      if ($("#ts-native", root)) $("#ts-native", root).onclick = () => navigator.share({ title: task.title, text: shareText, url: fullUrl || undefined }).catch(() => {});
+      const chatForm = $("#ts-chat-form", root);
+      if (chatForm) chatForm.onsubmit = async (e) => {
+        e.preventDefault();
+        const rid = Number(new FormData(e.target).get("room_id") || 0);
+        if (!rid) { toast("No chat room available"); return; }
+        await api("/api/chat/messages", {
+          method: "POST",
+          body: { room_id: rid, sender: state.chatSender || state.owner || "Me", body: shareText },
+        });
+        toast("Sent to chat!");
+      };
+      $("#ts-link-form", root).onsubmit = async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const created = await api(`/api/tasks/${task.id}/shares`, {
+          method: "POST",
+          body: { label: String(fd.get("label") || ""), expires_hours: Number(fd.get("expires_hours") || 0) },
+        });
+        toast("Share link created!");
+        openTaskShareModal(task, created);
+      };
+      $$("[data-revoke-ts]", root).forEach((rb) => (rb.onclick = async () => {
+        await api(`/api/task-shares/${rb.dataset.revokeTs}`, { method: "DELETE" });
+        toast("Link revoked");
+        openTaskShareModal(task, null);
+      }));
+    });
   }
 
   async function openTaskModal(task, onDone) {
     if (!state.people.length) state.people = await api("/api/people").catch(() => []);
     const isEdit = Boolean(task && task.id);
-    const t = task || { title: "", notes: "", due_date: "", priority: "normal", recurrence: "none", person_id: null, done: false };
+    const t = task || { title: "", notes: "", due_date: "", due_time: "", priority: "normal", recurrence: "none", person_id: null, done: false };
     openModal(
       isEdit ? "Edit Task" : "New Task",
       `<form id="m-form" class="form-stack">
         <label>Title <input name="title" value="${esc(t.title)}" required placeholder="Follow up with…" /></label>
-        <div class="form-row-3">
+        <div class="form-row">
           <label>Due Date <input type="date" id="task-due-input" name="due_date" value="${esc(t.due_date)}" /></label>
+          <label>Due Time <input type="time" id="task-time-input" name="due_time" value="${esc(t.due_time || "")}" /></label>
+        </div>
+        <div class="form-row">
           <label>Priority
             <select name="priority">
               ${["low", "normal", "high"].map((p) => `<option value="${p}" ${t.priority === p ? "selected" : ""}>${p}</option>`).join("")}
@@ -2749,6 +2876,9 @@
           <button type="button" class="pill" data-qdue="0">Today</button>
           <button type="button" class="pill" data-qdue="1">Tomorrow</button>
           <button type="button" class="pill" data-qdue="7">+7 days</button>
+          <button type="button" class="pill" data-qtime="09:00">09:00</button>
+          <button type="button" class="pill" data-qtime="14:00">14:00</button>
+          <button type="button" class="pill" data-qtime="20:00">20:00</button>
           <button type="button" class="pill" data-qdue="">Clear</button>
         </div>
         <label>Linked Person
@@ -2760,7 +2890,7 @@
         <label>Notes <textarea name="notes">${esc(t.notes)}</textarea></label>
         <label class="check-label"><input type="checkbox" name="done" ${t.done ? "checked" : ""} /> Completed</label>
         <div class="modal-actions">
-          ${isEdit ? `<button type="button" id="m-del" class="btn danger">Delete</button>` : ""}
+          ${isEdit ? `<button type="button" id="m-share" class="btn">Share</button><button type="button" id="m-del" class="btn danger">Delete</button>` : ""}
           <button type="submit" class="btn primary">Save</button>
         </div>
       </form>`,
@@ -2768,14 +2898,23 @@
         $$("[data-qdue]", root).forEach((b) => {
           b.onclick = () => {
             $("#task-due-input", root).value = b.dataset.qdue === "" ? "" : todayISO(Number(b.dataset.qdue));
+            if (b.dataset.qdue === "") $("#task-time-input", root).value = "";
           };
         });
+        $$("[data-qtime]", root).forEach((b) => {
+          b.onclick = () => {
+            $("#task-time-input", root).value = b.dataset.qtime;
+            if (!$("#task-due-input", root).value) $("#task-due-input", root).value = todayISO(0);
+          };
+        });
+        const shBtn = $("#m-share", root);
+        if (shBtn) shBtn.onclick = () => openTaskShareModal(t);
         $("#m-form", root).onsubmit = async (e) => {
           e.preventDefault();
           const fd = new FormData(e.target);
           const rawPid = fd.get("person_id");
           const payload = {
-            title: fd.get("title"), notes: fd.get("notes"), due_date: fd.get("due_date"),
+            title: fd.get("title"), notes: fd.get("notes"), due_date: fd.get("due_date"), due_time: fd.get("due_time"),
             priority: fd.get("priority"), recurrence: fd.get("recurrence"),
             person_id: rawPid ? Number(rawPid) : null, done: fd.get("done") === "on",
           };

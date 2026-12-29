@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -43,6 +44,7 @@ type Task struct {
 	Title      string `json:"title"`
 	Notes      string `json:"notes"`
 	DueDate    string `json:"due_date"`
+	DueTime    string `json:"due_time"`
 	Priority   string `json:"priority"`   // low, normal, high
 	Recurrence string `json:"recurrence"` // none, daily, weekly, monthly
 	PersonID   *int64 `json:"person_id"`
@@ -357,6 +359,44 @@ func nextRecurrenceDate(dueDate, rec string) string {
 	}
 }
 
+func normalizeDueTime(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	parts := strings.Split(s, ":")
+	if len(parts) < 2 {
+		return ""
+	}
+	hh, err1 := strconv.Atoi(strings.TrimSpace(parts[0]))
+	mm, err2 := strconv.Atoi(strings.TrimSpace(parts[1]))
+	if err1 != nil || err2 != nil || hh < 0 || hh > 23 || mm < 0 || mm > 59 {
+		return ""
+	}
+	return fmt.Sprintf("%02d:%02d", hh, mm)
+}
+
+func (s *Store) getTask(id int64) (Task, error) {
+	var t Task
+	var done int
+	var pid sql.NullInt64
+	err := s.db.QueryRow(`
+		SELECT t.id, t.title, t.notes, t.due_date, t.due_time, t.priority, t.recurrence, t.person_id, COALESCE(p.name, ''), t.done, t.done_at, t.created_by, t.created_at, t.updated_at
+		FROM tasks t
+		LEFT JOIN people p ON p.id = t.person_id
+		WHERE t.id = ?`, id).
+		Scan(&t.ID, &t.Title, &t.Notes, &t.DueDate, &t.DueTime, &t.Priority, &t.Recurrence, &pid, &t.PersonName, &done, &t.DoneAt, &t.CreatedBy, &t.CreatedAt, &t.UpdatedAt)
+	if err != nil {
+		return t, err
+	}
+	if pid.Valid {
+		v := pid.Int64
+		t.PersonID = &v
+	}
+	t.Done = done != 0
+	return t, nil
+}
+
 func (s *Store) listTasks(filter, query string, personID int64) ([]Task, error) {
 	var clauses []string
 	var args []any
@@ -383,13 +423,15 @@ func (s *Store) listTasks(filter, query string, personID int64) ([]Task, error) 
 		where = "WHERE " + strings.Join(clauses, " AND ")
 	}
 	rows, err := s.db.Query(fmt.Sprintf(`
-		SELECT t.id, t.title, t.notes, t.due_date, t.priority, t.recurrence, t.person_id, COALESCE(p.name, ''), t.done, t.done_at, t.created_by, t.created_at, t.updated_at
+		SELECT t.id, t.title, t.notes, t.due_date, t.due_time, t.priority, t.recurrence, t.person_id, COALESCE(p.name, ''), t.done, t.done_at, t.created_by, t.created_at, t.updated_at
 		FROM tasks t
 		LEFT JOIN people p ON p.id = t.person_id
 		%s
 		ORDER BY t.done ASC,
 		         CASE WHEN t.due_date = '' THEN 1 ELSE 0 END ASC,
 		         t.due_date ASC,
+		         CASE WHEN t.due_time = '' THEN 1 ELSE 0 END ASC,
+		         t.due_time ASC,
 		         CASE t.priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END ASC,
 		         t.id DESC`, where), args...)
 	if err != nil {
@@ -402,7 +444,7 @@ func (s *Store) listTasks(filter, query string, personID int64) ([]Task, error) 
 		var t Task
 		var done int
 		var pid sql.NullInt64
-		if err := rows.Scan(&t.ID, &t.Title, &t.Notes, &t.DueDate, &t.Priority, &t.Recurrence, &pid, &t.PersonName, &done, &t.DoneAt, &t.CreatedBy, &t.CreatedAt, &t.UpdatedAt); err != nil {
+		if err := rows.Scan(&t.ID, &t.Title, &t.Notes, &t.DueDate, &t.DueTime, &t.Priority, &t.Recurrence, &pid, &t.PersonName, &done, &t.DoneAt, &t.CreatedBy, &t.CreatedAt, &t.UpdatedAt); err != nil {
 			return nil, err
 		}
 		if pid.Valid {
@@ -423,14 +465,15 @@ func (s *Store) createTask(t Task) (Task, error) {
 	if strings.TrimSpace(t.Recurrence) == "" {
 		t.Recurrence = "none"
 	}
+	t.DueTime = normalizeDueTime(t.DueTime)
 	doneAt := ""
 	if t.Done {
 		doneAt = now
 	}
 	res, err := s.db.Exec(
-		`INSERT INTO tasks (title, notes, due_date, priority, recurrence, person_id, done, done_at, created_by, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		strings.TrimSpace(t.Title), t.Notes, strings.TrimSpace(t.DueDate), strings.TrimSpace(t.Priority),
+		`INSERT INTO tasks (title, notes, due_date, due_time, priority, recurrence, person_id, done, done_at, created_by, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		strings.TrimSpace(t.Title), t.Notes, strings.TrimSpace(t.DueDate), t.DueTime, strings.TrimSpace(t.Priority),
 		strings.TrimSpace(t.Recurrence), t.PersonID, boolInt(t.Done), doneAt, strings.TrimSpace(t.CreatedBy), now, now,
 	)
 	if err != nil {
@@ -459,13 +502,14 @@ func (s *Store) updateTask(id int64, t Task) (Task, *Task, error) {
 			t.Recurrence = "none"
 		}
 	}
+	t.DueTime = normalizeDueTime(t.DueTime)
 	doneAt := ""
 	if t.Done {
 		doneAt = now
 	}
 	if _, err := s.db.Exec(
-		`UPDATE tasks SET title=?, notes=?, due_date=?, priority=?, recurrence=?, person_id=?, done=?, done_at=?, updated_at=? WHERE id=?`,
-		strings.TrimSpace(t.Title), t.Notes, strings.TrimSpace(t.DueDate), strings.TrimSpace(t.Priority),
+		`UPDATE tasks SET title=?, notes=?, due_date=?, due_time=?, priority=?, recurrence=?, person_id=?, done=?, done_at=?, updated_at=? WHERE id=?`,
+		strings.TrimSpace(t.Title), t.Notes, strings.TrimSpace(t.DueDate), t.DueTime, strings.TrimSpace(t.Priority),
 		strings.TrimSpace(t.Recurrence), t.PersonID, boolInt(t.Done), doneAt, now, id,
 	); err != nil {
 		return t, nil, err
@@ -483,6 +527,7 @@ func (s *Store) updateTask(id int64, t Task) (Task, *Task, error) {
 				Title:      t.Title,
 				Notes:      t.Notes,
 				DueDate:    nextDue,
+				DueTime:    t.DueTime,
 				Priority:   t.Priority,
 				Recurrence: t.Recurrence,
 				PersonID:   t.PersonID,

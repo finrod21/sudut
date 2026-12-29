@@ -439,6 +439,17 @@ CREATE TABLE IF NOT EXISTS friend_invites (
 	created_at  TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS task_shares (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	task_id    INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+	token_hash TEXT NOT NULL UNIQUE,
+	label      TEXT NOT NULL DEFAULT '',
+	expires_at TEXT NOT NULL DEFAULT '',
+	revoked    INTEGER NOT NULL DEFAULT 0,
+	created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_task_shares_task ON task_shares(task_id);
+
 CREATE TABLE IF NOT EXISTS file_shares (
 	id             INTEGER PRIMARY KEY AUTOINCREMENT,
 	file_id        INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
@@ -598,6 +609,7 @@ CREATE INDEX IF NOT EXISTS idx_peer_outbox_pending ON peer_outbox(sent_at, next_
 		{"clips", "created_by", "TEXT NOT NULL DEFAULT ''"},
 		{"notes", "created_by", "TEXT NOT NULL DEFAULT ''"},
 		{"tasks", "created_by", "TEXT NOT NULL DEFAULT ''"},
+		{"tasks", "due_time", "TEXT NOT NULL DEFAULT ''"},
 		{"money_tx", "created_by", "TEXT NOT NULL DEFAULT ''"},
 		{"files", "folder", "TEXT NOT NULL DEFAULT ''"},
 	}

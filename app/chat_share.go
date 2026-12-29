@@ -620,6 +620,10 @@ func (srv *Server) handlePublicChatPage(w http.ResponseWriter, r *http.Request) 
 		srv.handlePublicDropPage(w, r)
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, "/r/t/") {
+		srv.handlePublicTaskPage(w, r)
+		return
+	}
 	tok := strings.Trim(strings.TrimPrefix(r.URL.Path, "/r/"), "/")
 	if tok == "" || strings.Contains(tok, "/") {
 		http.NotFound(w, r)
@@ -657,6 +661,10 @@ func (srv *Server) handlePublicChatAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/public/chat/drop/") {
 		srv.handlePublicDropAPI(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/public/chat/t/") {
+		srv.handlePublicTaskAPI(w, r)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/public/chat/peer/") {

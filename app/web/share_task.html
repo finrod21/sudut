@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <meta name="robots" content="noindex,nofollow,noarchive" />
+  <meta name="theme-color" content="#080b12" />
+  <link rel="icon" type="image/png" href="/icon-192.png" />
+  <title>Shared Task — Sudut</title>
+  <style>
+    :root { --bg:#080b12; --surface:#101726; --surface-2:#162033; --border:rgba(148,163,184,.18); --text:#edf2f7; --muted:#94a3b8; --accent:#60a5fa; --ok:#34d399; --warn:#f59e0b; --danger:#f87171; }
+    * { box-sizing:border-box; }
+    body { margin:0; min-height:100vh; display:grid; place-items:center; padding:18px; background:var(--bg); color:var(--text); font-family:ui-sans-serif,system-ui,-apple-system,sans-serif; }
+    .card { width:100%; max-width:460px; background:var(--surface); border:1px solid var(--border); border-radius:18px; padding:22px; display:flex; flex-direction:column; gap:12px; box-shadow:0 24px 64px rgba(0,0,0,.45); }
+    .eyebrow { font-size:11.5px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; color:var(--accent); }
+    h1 { margin:0; font-size:21px; line-height:1.25; }
+    .done { text-decoration:line-through; opacity:.65; }
+    .pills { display:flex; gap:6px; flex-wrap:wrap; }
+    .pill { font-size:12px; padding:3px 9px; border-radius:999px; background:var(--surface-2); border:1px solid var(--border); color:var(--muted); }
+    .pill.warn { color:var(--warn); border-color:rgba(245,158,11,.35); }
+    .pill.high { color:var(--danger); border-color:rgba(248,113,113,.35); }
+    .pill.ok { color:var(--ok); border-color:rgba(52,211,153,.35); }
+    .notes { white-space:pre-wrap; font-size:14px; color:#cbd5e1; background:var(--surface-2); border:1px solid var(--border); border-radius:10px; padding:10px 12px; line-height:1.5; }
+    .actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:4px; }
+    .btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:9px 14px; border-radius:10px; font:inherit; font-size:13.5px; font-weight:600; text-decoration:none; border:1px solid var(--border); background:var(--surface-2); color:var(--text); cursor:pointer; flex:1; }
+    .btn.primary { background:linear-gradient(135deg,#34d399,#10b981); border-color:transparent; color:#032217; }
+    .foot { font-size:11.5px; color:var(--muted); text-align:center; }
+  </style>
+</head>
+<body>
+  <main class="card" id="app"><div class="eyebrow">Loading shared task…</div></main>
+  <script>
+    const tok = location.pathname.replace(/^\/r\/t\//, "").replace(/\/+$/, "");
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+    fetch("/api/public/chat/t/" + encodeURIComponent(tok))
+      .then((r) => r.ok ? r.json() : Promise.reject(r.status))
+      .then((d) => {
+        const t = d.task || {};
+        const due = [t.due_date, t.due_time].filter(Boolean).join(" ");
+        const pills = [];
+        if (due) pills.push(`<span class="pill warn">Due ${esc(due)}</span>`);
+        if (t.priority === "high") pills.push(`<span class="pill high">High priority</span>`);
+        else if (t.priority === "low") pills.push(`<span class="pill">Low priority</span>`);
+        if (t.recurrence && t.recurrence !== "none") pills.push(`<span class="pill">↻ ${esc(t.recurrence)}</span>`);
+        if (t.done) pills.push(`<span class="pill ok">✓ Completed</span>`);
+        const shareText = `${t.done ? "☑" : "☐"} ${t.title}${due ? " — Due " + due : ""}${t.notes ? "\n" + t.notes : ""}`;
+        document.getElementById("app").innerHTML = `
+          <div class="eyebrow">Shared task${d.owner ? " from " + esc(d.owner) : ""}</div>
+          <h1 class="${t.done ? "done" : ""}">${esc(t.title)}</h1>
+          ${pills.length ? `<div class="pills">${pills.join("")}</div>` : ""}
+          ${t.notes ? `<div class="notes">${esc(t.notes)}</div>` : ""}
+          <div class="actions">
+            <a class="btn primary" href="/api/public/chat/t/${encodeURIComponent(tok)}/ics">📅 Add to Calendar (.ics)</a>
+            <button type="button" class="btn" id="copy-btn">Copy</button>
+          </div>
+          <div class="foot">Shared privately via Sudut</div>
+        `;
+        document.getElementById("copy-btn").onclick = async () => {
+          try { await navigator.clipboard.writeText(shareText); document.getElementById("copy-btn").textContent = "Copied!"; } catch {}
+        };
+      })
+      .catch(() => {
+        document.getElementById("app").innerHTML = `<div class="eyebrow">Unavailable</div><h1>Link expired or revoked</h1>`;
+      });
+  </script>
+</body>
+</html>

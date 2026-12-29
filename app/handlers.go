@@ -1828,9 +1828,30 @@ func (srv *Server) handleTasks(w http.ResponseWriter, r *http.Request) {
 }
 
 func (srv *Server) handleTaskByID(w http.ResponseWriter, r *http.Request) {
-	id, ok := parseID(strings.TrimPrefix(r.URL.Path, "/api/tasks/"))
+	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/tasks/"), "/")
+	parts := strings.Split(rest, "/")
+	id, ok := parseID(parts[0])
 	if !ok {
 		writeErr(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	if len(parts) == 2 && parts[1] == "shares" {
+		srv.handleTaskShares(w, r, id)
+		return
+	}
+	if len(parts) == 2 && parts[1] == "ics" && r.Method == http.MethodGet {
+		t, err := srv.store.getTask(id)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeErr(w, http.StatusNotFound, "not found")
+			return
+		}
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		w.Header().Set("Content-Type", "text/calendar; charset=utf-8")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="task-%d.ics"`, t.ID))
+		_, _ = w.Write([]byte(formatTaskICS(t)))
 		return
 	}
 	switch r.Method {

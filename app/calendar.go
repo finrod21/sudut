@@ -92,11 +92,15 @@ func (s *Store) calendarEvents(month string) ([]CalendarItem, error) {
 			if t.PersonID != nil {
 				pid = *t.PersonID
 			}
+			sub := t.Priority
+			if t.DueTime != "" {
+				sub = t.DueTime + " · " + t.Priority
+			}
 			out = append(out, CalendarItem{
 				Date:     t.DueDate,
 				Kind:     "task",
 				Title:    t.Title,
-				Sub:      t.Priority,
+				Sub:      sub,
 				PersonID: pid,
 				Done:     t.Done,
 			})
