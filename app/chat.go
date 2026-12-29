@@ -20,6 +20,7 @@ type ChatRoom struct {
 	ID          int64  `json:"id"`
 	Name        string `json:"name"`
 	MsgCount    int64  `json:"msg_count"`
+	UnreadCount int64  `json:"unread_count"`
 	LastMessage string `json:"last_message"`
 	LastAt      string `json:"last_at"`
 	BGFileID    *int64 `json:"bg_file_id,omitempty"`
@@ -202,6 +203,11 @@ func (s *Store) ensureDefaultChatRoom() error {
 }
 
 func (s *Store) listChatRooms() ([]ChatRoom, error) {
+	owner, _ := s.getSetting("owner")
+	owner = strings.TrimSpace(owner)
+	if owner == "" {
+		owner = "Me"
+	}
 	rows, err := s.db.Query(`
 		SELECT r.id, r.name, r.bg_file_id, r.bg_dim, r.ttl_seconds, r.archived, r.created_at,
 		       COUNT(m.id),
@@ -209,11 +215,14 @@ func (s *Store) listChatRooms() ([]ChatRoom, error) {
 		                 FROM chat_messages cm LEFT JOIN files f ON f.id = cm.file_id
 		                 WHERE cm.room_id = r.id ORDER BY cm.id DESC LIMIT 1), ''),
 		       COALESCE(MAX(m.created_at), ''),
-		       EXISTS(SELECT 1 FROM peer_nodes pn WHERE pn.room_id = r.id AND pn.status = 'active')
+		       EXISTS(SELECT 1 FROM peer_nodes pn WHERE pn.room_id = r.id AND pn.status = 'active'),
+		       COALESCE((SELECT COUNT(*) FROM chat_messages um
+		                 JOIN chat_read_state rs ON rs.room_id = um.room_id AND LOWER(rs.actor) = LOWER(?)
+		                 WHERE um.room_id = r.id AND rs.last_read_id > 0 AND um.id > rs.last_read_id AND LOWER(um.sender) != LOWER(?)), 0)
 		FROM chat_rooms r
 		LEFT JOIN chat_messages m ON m.room_id = r.id
 		GROUP BY r.id
-		ORDER BY r.id ASC`)
+		ORDER BY r.id ASC`, owner, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -223,7 +232,7 @@ func (s *Store) listChatRooms() ([]ChatRoom, error) {
 		var rm ChatRoom
 		var bgID sql.NullInt64
 		var isPeerInt, archivedInt int
-		if err := rows.Scan(&rm.ID, &rm.Name, &bgID, &rm.BGDim, &rm.TTLSeconds, &archivedInt, &rm.CreatedAt, &rm.MsgCount, &rm.LastMessage, &rm.LastAt, &isPeerInt); err != nil {
+		if err := rows.Scan(&rm.ID, &rm.Name, &bgID, &rm.BGDim, &rm.TTLSeconds, &archivedInt, &rm.CreatedAt, &rm.MsgCount, &rm.LastMessage, &rm.LastAt, &isPeerInt, &rm.UnreadCount); err != nil {
 			return nil, err
 		}
 		rm.Archived = archivedInt != 0

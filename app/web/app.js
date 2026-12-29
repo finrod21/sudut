@@ -3739,6 +3739,13 @@
     const bgPublic = settings?.chat_bg_public !== "0";
     const activeRooms = rooms.filter((r) => !r.archived);
     const archivedRooms = rooms.filter((r) => r.archived);
+    for (const r of rooms) {
+      if (Number(r.unread_count || 0) > (Number(state.chatUnread[r.id]) || 0)) {
+        state.chatUnread[r.id] = Number(r.unread_count);
+      }
+    }
+    state.archivedRoomIds = new Set(archivedRooms.map((r) => r.id));
+    state.activeRoomIds = new Set(activeRooms.map((r) => r.id));
     const selectedRoomObj = rooms.find((r) => r.id === state.chatRoomId);
     if (selectedRoomObj?.archived) state.chatShowArchived = true;
     const shownRooms = state.chatShowArchived
@@ -3752,6 +3759,7 @@
     updateChatTitleBadge();
     const activeRoom = rooms.find((r) => r.id === state.chatRoomId);
     const archivedUnread = archivedRooms.reduce((sum, r) => sum + (Number(state.chatUnread[r.id]) || 0), 0);
+    const activeUnread = activeRooms.reduce((sum, r) => sum + (Number(state.chatUnread[r.id]) || 0), 0);
     const effBgId = activeRoom?.bg_file_id ? String(activeRoom.bg_file_id) : bgFileId;
     const effBgDim = activeRoom?.bg_file_id ? (activeRoom.bg_dim || bgDim) : bgDim;
     const qs = new URLSearchParams({ room_id: String(state.chatRoomId), limit: "100" });
@@ -3785,8 +3793,8 @@
                     ${rooms.length > 1 ? `<span class="del-x" data-del-room="${r.id}" title="Delete room">✕</span>` : ""}
                   </span>
                 </span>`).join("")}
-              ${!state.chatShowArchived && archivedRooms.length ? `<button type="button" class="btn xs ghost" id="chat-toggle-archived" style="flex-shrink:0;justify-content:center">🗄 Archived (${archivedRooms.length})${archivedUnread > 0 ? ` <span class="chat-unread">${archivedUnread}</span>` : ""}</button>` : ""}
-              ${state.chatShowArchived ? `<button type="button" class="btn xs ghost" id="chat-toggle-archived" style="flex-shrink:0;justify-content:center">← Active (${activeRooms.length})</button>` : ""}
+              ${!state.chatShowArchived && archivedRooms.length ? `<button type="button" class="btn xs ghost" id="chat-toggle-archived" style="flex-shrink:0;justify-content:center">🗄 Archived${archivedUnread > 0 ? ` <span class="chat-unread" id="chat-arch-unread">${archivedUnread}</span>` : `<span class="chat-unread hidden" id="chat-arch-unread">0</span>`} <span class="muted">(${archivedRooms.length})</span></button>` : ""}
+              ${state.chatShowArchived ? `<button type="button" class="btn xs ghost" id="chat-toggle-archived" style="flex-shrink:0;justify-content:center">← Active${activeUnread > 0 ? ` <span class="chat-unread" id="chat-act-unread">${activeUnread}</span>` : `<span class="chat-unread hidden" id="chat-act-unread">0</span>`} <span class="muted">(${activeRooms.length})</span></button>` : ""}
               <button type="button" class="btn xs" id="chat-add-room" title="New room" style="flex-shrink:0">+</button>
             </div>
           </div>
@@ -4550,6 +4558,24 @@
             const host = $(".chat-room-meta", chip) || chip;
             if (!b) { b = document.createElement("span"); b.className = "chat-unread"; host.appendChild(b); }
             b.textContent = String(state.chatUnread[ev.room_id] || 1);
+          }
+          // Update hidden Archived / Active toggle badge live when a message lands in the other group
+          if (!state.chatShowArchived && state.archivedRoomIds?.has(ev.room_id)) {
+            let sum = 0;
+            for (const rid of state.archivedRoomIds) sum += Number(state.chatUnread[rid]) || 0;
+            const ab = $("#chat-arch-unread", el);
+            if (ab) {
+              ab.textContent = String(sum);
+              ab.classList.toggle("hidden", sum <= 0);
+            }
+          } else if (state.chatShowArchived && state.activeRoomIds?.has(ev.room_id)) {
+            let sum = 0;
+            for (const rid of state.activeRoomIds) sum += Number(state.chatUnread[rid]) || 0;
+            const ab = $("#chat-act-unread", el);
+            if (ab) {
+              ab.textContent = String(sum);
+              ab.classList.toggle("hidden", sum <= 0);
+            }
           }
         }
         return;
