@@ -44,11 +44,13 @@ window.PortalCall = (() => {
     let disconnectTimer = null;
     let startAt = 0;
     let ringEl = null;
+    let alertEl = null;
     let uiEl = null;
     let pendingOffer = null;
     let pendingICE = [];
     let ringBeep = null;
     let ringAudio = null;
+    let beepMode = "";
     let alertTitleTimer = null;
     let alertAgeTimer = null;
     let alertOrigTitle = "";
@@ -85,7 +87,9 @@ window.PortalCall = (() => {
     }
 
     function startBeep(mode = "call") {
+      if (beepMode === "alert" && mode === "call") return; // never downgrade active urgent alert
       stopBeep();
+      beepMode = mode;
       const isAndroid = /Android/i.test(navigator.userAgent || "");
       const mutedRing = (() => {
         try { return localStorage.getItem("sudut_ring_mute") === "1"; } catch { return false; }
@@ -109,6 +113,7 @@ window.PortalCall = (() => {
       ringBeep = setInterval(pulse, mode === "alert" ? 1600 : 2600);
     }
     function stopBeep() {
+      beepMode = "";
       stopAlertExtras();
       if (ringAudio) {
         try { ringAudio.pause(); ringAudio.currentTime = 0; } catch {}
@@ -125,7 +130,7 @@ window.PortalCall = (() => {
     }
 
     function cleanup(sendHangup = false) {
-      stopBeep();
+      if (!alertEl) stopBeep();
       if (sendHangup && callId) send({ kind: "hangup" });
       clearInterval(timer); timer = null;
       clearTimeout(ringTimeout); ringTimeout = null;
@@ -316,11 +321,12 @@ window.PortalCall = (() => {
         const alertTitle = sig.title || "Urgent alert";
         const alertSender = ev.actor || "Agent";
         startBeep("alert");
-        if (ringEl) ringEl.remove();
-        ringEl = document.createElement("div");
-        ringEl.className = "pcall-ring";
-        ringEl.style.borderColor = "#f87171";
-        ringEl.innerHTML = `
+        if (alertEl) alertEl.remove();
+        alertEl = document.createElement("div");
+        alertEl.className = "pcall-ring";
+        alertEl.style.borderColor = "#f87171";
+        if (ringEl) alertEl.style.top = "calc(96px + env(safe-area-inset-top,0px))";
+        alertEl.innerHTML = `
           <div class="pc-meta">
             <div class="pc-name" id="palert-name"></div>
             <div class="pc-sub" id="palert-sub"></div>
@@ -328,26 +334,28 @@ window.PortalCall = (() => {
           <button type="button" class="pcall-btn ok" id="palert-ack">Ack</button>
           <button type="button" class="pcall-btn bad" id="palert-dis">Dismiss</button>
         `;
-        ringEl.querySelector("#palert-name").textContent = "🚨 " + alertSender;
-        const alertSubEl = ringEl.querySelector("#palert-sub");
+        alertEl.querySelector("#palert-name").textContent = "🚨 " + alertSender;
+        const alertSubEl = alertEl.querySelector("#palert-sub");
         alertSubEl.textContent = alertTitle;
-        document.body.appendChild(ringEl);
+        document.body.appendChild(alertEl);
         startAlertExtras(alertSubEl, alertTitle);
         const closeAlert = () => {
-          stopBeep();
-          ringEl?.remove();
-          ringEl = null;
+          alertEl?.remove();
+          alertEl = null;
+          if (!ringEl) stopBeep();
+          else startBeep("call");
         };
-        ringEl.querySelector("#palert-dis").onclick = closeAlert;
-        ringEl.querySelector("#palert-ack").onclick = async () => {
+        alertEl.querySelector("#palert-dis").onclick = closeAlert;
+        alertEl.querySelector("#palert-ack").onclick = async () => {
           closeAlert();
           try {
             if (typeof opts.sendAck === "function") {
               await opts.sendAck(ev.room_id, sig.msg_id, alertSender);
             } else if (ev.room_id) {
-              await fetch("/api/chat/messages", {
+              const r = await fetch("/api/chat/messages", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
+                credentials: "same-origin",
                 body: JSON.stringify({
                   room_id: ev.room_id,
                   sender: myName(),
@@ -355,6 +363,7 @@ window.PortalCall = (() => {
                   reply_to_id: sig.msg_id || null,
                 }),
               });
+              if (!r.ok) throw new Error(`HTTP ${r.status}`);
             }
             toast("Alert acknowledged");
           } catch {

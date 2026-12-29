@@ -2094,6 +2094,7 @@ func (srv *Server) handleFileByID(w http.ResponseWriter, r *http.Request) {
 		diskPath := filepath.Join(srv.store.uploadsDir, filepath.Base(f.StoredName))
 		w.Header().Set("Content-Type", f.MimeType)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "private, max-age=604800, immutable")
 		safeDisp := strings.NewReplacer(`"`, "", "\r", "", "\n", "", `\`, "").Replace(f.OrigName)
 		if (strings.HasPrefix(f.MimeType, "image/") || strings.HasPrefix(f.MimeType, "video/") || strings.HasPrefix(f.MimeType, "audio/")) && r.URL.Query().Get("dl") != "1" {
 			w.Header().Set("Content-Disposition", fmt.Sprintf(`inline; filename="%s"`, safeDisp))

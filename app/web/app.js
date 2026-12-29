@@ -276,11 +276,21 @@
   let globalChatES = null;
   let globalChatHandler = null;
   let globalCallUI = null;
+  let activeCallRoomId = 0;
   function getCallUI() {
     if (!globalCallUI && window.PortalCall) {
       globalCallUI = window.PortalCall.create({
         getActor: () => state.owner || state.chatSender || "Owner",
-        sendSignal: (payload) => api(`/api/chat/rooms/${state.chatRoomId}/signal`, { method: "POST", body: payload }),
+        sendSignal: (payload) => api(`/api/chat/rooms/${activeCallRoomId || state.chatRoomId}/signal`, { method: "POST", body: payload }),
+        sendAck: (roomId, msgId, alertSender) => api("/api/chat/messages", {
+          method: "POST",
+          body: {
+            room_id: roomId || activeCallRoomId || state.chatRoomId,
+            sender: state.owner || state.chatSender || "Owner",
+            body: `✓ Acknowledged (${alertSender || "Agent"})`,
+            reply_to_id: msgId || null,
+          },
+        }),
         getICE: () => api("/api/chat/ice"),
         onToast: (m) => toast(m),
       });
@@ -305,7 +315,7 @@
       let ev;
       try { ev = JSON.parse(evt.data); } catch { return; }
       if (ev.type === "call_signal") {
-        if (ev.signal?.kind === "ring" && ev.room_id) state.chatRoomId = ev.room_id;
+        if (ev.signal?.kind === "ring" && ev.room_id) activeCallRoomId = ev.room_id;
         getCallUI()?.handleSignal(ev);
         return;
       }
@@ -3307,7 +3317,7 @@
     const url = `/api/files/${f.id}/raw`;
     const mime = (f.mime_type || "").toLowerCase();
     if (mime.startsWith("image/")) {
-      return `<img class="chat-img" src="${url}" alt="${esc(f.orig_name)}" loading="lazy" data-zoom-img="${url}" data-zoom-name="${esc(f.orig_name)}" />`;
+      return `<img class="chat-img" src="${url}" alt="${esc(f.orig_name)}" loading="lazy" decoding="async" data-zoom-img="${url}" data-zoom-name="${esc(f.orig_name)}" />`;
     }
     if (mime.startsWith("video/")) {
       return `<video class="chat-video" src="${url}" controls preload="metadata"></video><a class="small muted" href="${url}?dl=1">↓ ${esc(f.orig_name)} (${fmtBytes(f.size_bytes)})</a>`;
@@ -3598,8 +3608,8 @@
         { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
       );
     };
-    $("#chat-call-btn").onclick = () => getCallUI()?.startCall(false);
-    $("#chat-vid-btn").onclick = () => getCallUI()?.startCall(true);
+    $("#chat-call-btn").onclick = () => { activeCallRoomId = state.chatRoomId; getCallUI()?.startCall(false); };
+    $("#chat-vid-btn").onclick = () => { activeCallRoomId = state.chatRoomId; getCallUI()?.startCall(true); };
     if (state.pendingAutoCall) {
       const mode = state.pendingAutoCall;
       state.pendingAutoCall = null;
@@ -4206,7 +4216,7 @@
         return;
       }
       if (ev.type === "call_signal") {
-        if (ev.signal?.kind === "ring" && ev.room_id) state.chatRoomId = ev.room_id;
+        if (ev.signal?.kind === "ring" && ev.room_id) activeCallRoomId = ev.room_id;
         getCallUI()?.handleSignal(ev);
         return;
       }
