@@ -23,7 +23,12 @@
       </div>
       <h1>Sudut</h1>
       <p class="muted">Your quiet corner · Chat · Calls · Notes</p>
-      <input id="login-password" type="password" placeholder="Password" autocomplete="current-password" required />
+      <div class="pw-wrap">
+        <input id="login-password" type="password" placeholder="Password" autocomplete="current-password" required />
+        <button type="button" id="login-pw-toggle" class="pw-toggle" aria-label="Show password" title="Show password">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
+      </div>
       <button type="submit" class="btn primary full">Unlock</button>
       <div id="login-error" class="error-text hidden"></div>
       <div id="login-version" class="small muted mono" style="margin-top:2px;opacity:.75"></div>
@@ -43,30 +48,30 @@
         <span class="brand-name">Sudut</span>
         <span class="ver-pill" id="sidebar-ver">v3</span>
       </div>
-      <nav class="nav" id="sidebar-nav">
+      <nav class="nav" id="sidebar-nav" aria-label="Workspace sections">
         <div class="nav-section">Daily</div>
-        <button data-tab="home" class="active"><span>⌂</span> Today</button>
-        <button data-tab="chat"><span>◩</span> Chat</button>
-        <button data-tab="calendar"><span>◫</span> Calendar</button>
-        <button data-tab="tasks"><span>✓</span> Tasks</button>
+        <button data-tab="home" class="active"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg> Today</button>
+        <button data-tab="chat"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg> Chat</button>
+        <button data-tab="calendar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg> Calendar</button>
+        <button data-tab="tasks"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M9 12l2 2 4-4"/></svg> Tasks</button>
         <div class="nav-section">Memory</div>
-        <button data-tab="people"><span>◉</span> People</button>
-        <button data-tab="notes"><span>✎</span> Journal</button>
-        <button data-tab="clips"><span>⧉</span> Clips</button>
-        <button data-tab="bookmarks"><span>⚑</span> Bookmarks</button>
+        <button data-tab="people"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg> People</button>
+        <button data-tab="notes"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg> Journal</button>
+        <button data-tab="clips"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg> Clips</button>
+        <button data-tab="bookmarks"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg> Bookmarks</button>
         <div class="nav-section">Tools</div>
-        <button data-tab="files"><span>⊞</span> Files</button>
-        <button data-tab="qr"><span>▣</span> QR Saver</button>
-        <button data-tab="limits"><span>⏳</span> AI Limits</button>
+        <button data-tab="files"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg> Files</button>
+        <button data-tab="qr"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v3M14 20h6"/></svg> QR Saver</button>
+        <button data-tab="limits"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> AI Limits</button>
         <div class="nav-section">Finance</div>
-        <button data-tab="money"><span>$</span> Money</button>
-        <button data-tab="debts"><span>⇄</span> Debts</button>
+        <button data-tab="money"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/></svg> Money</button>
+        <button data-tab="debts"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M17 4l4 4-4 4"/><path d="M3 8h18"/><path d="M7 20l-4-4 4-4"/><path d="M21 16H3"/></svg> Debts</button>
         <div class="nav-section">System</div>
-        <button data-tab="settings"><span>⚙</span> Settings</button>
+        <button data-tab="settings"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg> Settings</button>
       </nav>
       <div class="sidebar-footer">
-        <button id="theme-btn" class="btn ghost sm full">◐ Theme</button>
-        <button id="logout-btn" class="btn ghost sm full"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px"><path d="M12 2v10"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/></svg> Lock</button>
+        <button id="theme-btn" class="btn ghost sm full"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3v18a9 9 0 0 0 0-18z" fill="currentColor" opacity=".35"/></svg> Theme</button>
+        <button id="logout-btn" class="btn ghost sm full"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/></svg> Lock</button>
       </div>
     </aside>
 
@@ -74,9 +79,12 @@
       <header class="topbar">
         <h2 id="page-title">Today</h2>
         <div class="topbar-actions">
-          <input id="global-search" type="search" placeholder="Search everything… (/)" aria-label="Search" />
-          <button id="mobile-settings-btn" class="btn ghost sm icon-only" title="Settings">⚙</button>
-          <button id="mobile-logout-btn" class="btn ghost sm icon-only" title="Lock" aria-label="Lock"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v10"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/></svg></button>
+          <div class="search-wrap">
+            <svg class="ico search-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
+            <input id="global-search" type="search" placeholder="Search everything… (/)" aria-label="Search" />
+          </div>
+          <button id="mobile-settings-btn" class="btn ghost sm icon-only" title="Settings" aria-label="Settings"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+          <button id="mobile-logout-btn" class="btn ghost sm icon-only" title="Lock" aria-label="Lock"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/></svg></button>
         </div>
       </header>
 
@@ -84,11 +92,11 @@
     </div>
 
     <nav class="bottom-nav" id="bottom-nav" aria-label="Primary navigation">
-      <button data-tab="home" class="active"><span>⌂</span><small>Today</small></button>
-      <button data-tab="chat"><span>◩</span><small>Chat</small></button>
-      <button data-tab="people"><span>◉</span><small>People</small></button>
-      <button data-tab="tasks"><span>✓</span><small>Tasks</small></button>
-      <button type="button" id="mobile-more-btn" aria-label="More sections"><span>⋯</span><small>More</small></button>
+      <button data-tab="home" class="active"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg><small>Today</small></button>
+      <button data-tab="chat"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><small>Chat</small></button>
+      <button data-tab="people"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/></svg><small>People</small></button>
+      <button data-tab="tasks"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M9 12l2 2 4-4"/></svg><small>Tasks</small></button>
+      <button type="button" id="mobile-more-btn" aria-label="More sections"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg><small>More</small></button>
     </nav>
   </div>
 
@@ -100,18 +108,18 @@
         <button type="button" id="more-sheet-close" class="btn ghost sm icon-only" aria-label="Close">✕</button>
       </div>
       <div class="more-grid">
-        <button type="button" data-sheet-tab="calendar"><span>◫</span><small>Calendar</small></button>
-        <button type="button" data-sheet-tab="notes"><span>✎</span><small>Journal</small></button>
-        <button type="button" data-sheet-tab="clips"><span>⧉</span><small>Clips</small></button>
-        <button type="button" data-sheet-tab="bookmarks"><span>⚑</span><small>Bookmarks</small></button>
-        <button type="button" data-sheet-tab="files"><span>⊞</span><small>Files</small></button>
-        <button type="button" data-sheet-tab="qr"><span>▣</span><small>QR Saver</small></button>
-        <button type="button" data-sheet-tab="limits"><span>⏳</span><small>AI Limits</small></button>
-        <button type="button" data-sheet-tab="money"><span>$</span><small>Money</small></button>
-        <button type="button" data-sheet-tab="debts"><span>⇄</span><small>Debts</small></button>
-        <button type="button" data-sheet-tab="settings"><span>⚙</span><small>Settings</small></button>
-        <button type="button" id="more-theme-btn"><span>◐</span><small>Theme</small></button>
-        <button type="button" id="more-logout-btn"><span>⏻</span><small>Lock</small></button>
+        <button type="button" data-sheet-tab="calendar"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><small>Calendar</small></button>
+        <button type="button" data-sheet-tab="notes"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg><small>Journal</small></button>
+        <button type="button" data-sheet-tab="clips"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><small>Clips</small></button>
+        <button type="button" data-sheet-tab="bookmarks"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg><small>Bookmarks</small></button>
+        <button type="button" data-sheet-tab="files"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg><small>Files</small></button>
+        <button type="button" data-sheet-tab="qr"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v3M14 20h6"/></svg><small>QR Saver</small></button>
+        <button type="button" data-sheet-tab="limits"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><small>AI Limits</small></button>
+        <button type="button" data-sheet-tab="money"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/></svg><small>Money</small></button>
+        <button type="button" data-sheet-tab="debts"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M17 4l4 4-4 4"/><path d="M3 8h18"/><path d="M7 20l-4-4 4-4"/><path d="M21 16H3"/></svg><small>Debts</small></button>
+        <button type="button" data-sheet-tab="settings"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><small>Settings</small></button>
+        <button type="button" id="more-theme-btn"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3v18a9 9 0 0 0 0-18z" fill="currentColor" opacity=".35"/></svg><small>Theme</small></button>
+        <button type="button" id="more-logout-btn"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/></svg><small>Lock</small></button>
       </div>
     </div>
   </div>
@@ -121,7 +129,7 @@
     <div class="modal" role="dialog" aria-modal="true">
       <div class="modal-head">
         <h3 id="modal-title">Edit</h3>
-        <button id="modal-close" class="btn ghost sm icon-only" type="button">✕</button>
+        <button id="modal-close" class="btn ghost sm icon-only" type="button" aria-label="Close">✕</button>
       </div>
       <div id="modal-body" class="modal-body"></div>
     </div>

@@ -5238,6 +5238,17 @@
 
     $$("[data-tab]").forEach((b) => (b.onclick = () => { $("#global-search").value = ""; switchTab(b.dataset.tab); }));
 
+    if ($("#login-pw-toggle")) {
+      $("#login-pw-toggle").onclick = () => {
+        const inp = $("#login-password");
+        if (!inp) return;
+        const show = inp.type === "password";
+        inp.type = show ? "text" : "password";
+        $("#login-pw-toggle").setAttribute("aria-label", show ? "Hide password" : "Show password");
+        inp.focus();
+      };
+    }
+
     $("#login-form").onsubmit = async (e) => {
       e.preventDefault();
       $("#login-error").classList.add("hidden");

@@ -1,74 +1,113 @@
-# Sudut
+<div align="center">
 
-**Your quiet corner of the internet** — a single-binary personal OS, invite-only private chat, and lightweight AI/bot alert gateway built in pure Go (`CGO_ENABLED=0`) and SQLite WAL for low-RAM homelabs (OpenWrt/STB, Raspberry Pi), Linux servers, and Docker.
+# ◈ Sudut
 
-![Latest Release](https://img.shields.io/github/v/release/finrod21/sudut?style=flat-square&color=34d399)
-![License](https://img.shields.io/badge/license-AGPL--3.0-60a5fa?style=flat-square)
-![Go](https://img.shields.io/badge/go-single%20binary-0ea5e9?style=flat-square)
+**Your quiet corner of the internet.**  
+A single-binary personal OS, invite-only private chat, and scoped alert gateway built in pure Go (`CGO_ENABLED=0`) and SQLite WAL for low-RAM homelabs, Linux servers, and Docker.
+
+[![Latest Release](https://img.shields.io/github/v/release/finrod21/sudut?style=flat-square&color=34d399)](https://github.com/finrod21/sudut/releases)
+[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-60a5fa?style=flat-square)](LICENSE)
+[![Go](https://img.shields.io/badge/go-single%20binary-0ea5e9?style=flat-square)](go.mod)
+[![Zero External DB](https://img.shields.io/badge/storage-SQLite%20WAL-a78bfa?style=flat-square)](#measured-footprint)
+
+[Why Sudut?](#why-sudut) · [Features](#features) · [Architecture](#architecture) · [Quick Start](#quick-start) · [Scoped Tokens & Alerts](#scoped-tokens--alerts) · [Security](#security) · [Configuration](#configuration)
+
+</div>
+
+---
 
 ## Why Sudut?
 
-Social media has gone too far. What started as a simple way to keep up with friends turned into algorithmic feeds, engagement traps, and daily noise that feels increasingly invasive.
+Modern social and chat apps are noisy, algorithm-driven, and built around harvesting attention. **Sudut** (*Indonesian for "corner"*) takes the opposite approach: one tiny, self-hosted personal space that runs comfortably on a low-RAM ARM64 box or small VPS.
 
-While homelabbing on a low-RAM STB box, I tried a different approach: *what if staying close to people you actually care about — plus your notes, files, and urgent server alerts — lived in one tiny, quiet corner you own yourself?*
-
-**Sudut** (Indonesian for *corner*) is that experiment:
 - **No public feed, no algorithms, no ads, no trackers.**
-- **Invite-only by design:** friends don't need an account — just share a private link or QR when you want to chat, send a file, or share a birthday wishlist.
-- **Yours stays yours:** your notes, people, files, and chats live in one SQLite file on your own machine, with one-click export anytime.
-- **Direct node-to-node peering:** when two friends each run their own Sudut, pair them directly for HMAC-signed DMs, media (≤ 20 MB), calls, read receipts, and urgent alerts.
+- **Zero-account sharing:** invite friends with a private room link, Friend Invite QR, file embed, drop box, or birthday wishlist — they open it in any browser and pin it to their home screen.
+- **Single-file ownership:** everything lives in one SQLite database and an `uploads/` folder on your own machine, with one-click JSON export and automatic daily backups.
+- **Direct node-to-node peering:** pair two independent Sudut instances with one `sudut-pair://` code for HMAC-SHA256 signed messages, media transfer (≤ 20 MB), 1:1 calls, read receipts, and urgent alert relays.
 
 ## Measured Footprint
 
-| Platform | Binary Size | Live RAM / Instance |
-|---|---|---|
-| `linux/arm64` (OpenWrt / STB) | ~11 MB | **~9–14 MB RSS** |
-| `linux/amd64` (x64 Linux / VPS) | ~11 MB | **~13–20 MB RSS** |
+| Platform | Binary Size | Live RAM / Instance | External Dependencies |
+| --- | --- | --- | --- |
+| `linux/arm64` (OpenWrt / STB / Pi) | ~11 MB | **~9–14 MB RSS** | None (`CGO_ENABLED=0`) |
+| `linux/amd64` (Linux / VPS / Docker) | ~12 MB | **~13–20 MB RSS** | None (`CGO_ENABLED=0`) |
 
-WebRTC voice/video media travels peer-to-peer (or via your own TURN relay), adding ~0 bytes of media load on your server. STUN-only works on LAN/open NATs; bring your own TURN server (e.g., `coturn`) for reliable calls across mobile networks.
+WebRTC voice and video calls travel peer-to-peer (or via your own TURN relay), adding ~0 bytes of media load on the Sudut server. STUN works on LAN/open NATs; bring your own TURN server (such as `coturn`) for reliable calls across strict mobile NATs.
 
-## Features at a Glance
+## Architecture
+
+```text
+                       ┌──────────────────────────────────────┐
+  Owner (Browser/PWA) ─┤  Sudut Single Binary (~11–12 MB Go)  ├─► SQLite WAL + uploads/ + backups/
+                       │  ├─ Private UI & API (/api/*)        │
+  Scoped Bot / Cron  ──┤  ├─ Scoped Bearer Tokens + Audit Log │
+  (ptl_... token)      │  └─ Isolated Public Routes (/r/*)    │
+                       └──────────────┬───────────────────────┘
+                                      │ HMAC-SHA256 (sudut-pair://)
+                                      ▼
+                       ┌──────────────────────────────────────┐
+                       │  Another Sudut Instance (Optional)   │
+                       │  Messages · Media ≤20MB · Calls · ✓✓ │
+                       └──────────────────────────────────────┘
+```
+
+## Features
 
 ### Personal Workspace
-- **Today Dashboard:** quick clip/paste shelf, live stats, upcoming bills & birthdays, catch-up reminders, daily habits, AI reset timers, and a dismissible **Getting started** checklist for new instances.
-- **People CRM → Direct Chat & Calls:** profiles, timelines, gifts, debts/IOUs, important dates, relationships, `.vcf` import, clickable `mailto:`/`tel:`/`wa.me/` contacts, and **1-tap Chat / Call / Video** directly from People cards or profile pages.
-- **Daily Tools:** journal (Markdown), clips/paste shelf, offline QR saver, tasks & habits, money & subscriptions, bookmarks, calendar, AI limit reset timers (presets for Claude, ChatGPT, Gemini, Cursor, GitHub Copilot, Perplexity, or custom `1–72h` windows), and **Files** with search, type filters, image lightbox, and streaming upload (up to 200 MB).
-- **Thoughtful UX:** desktop split-pane chat with thin scrollbars, grouped sidebar (`Daily · Memory · Tools · Finance · System`), fixed 5-tab mobile bottom bar with a **More** sheet, keyboard shortcuts (`/` search, `g r` chat, `g h/p/n/t/m/f/s` navigation), and **Settings** tabs (`General · Security & Tokens · Peers & Sharing · Data & Status · About`).
+- **Today Dashboard:** quick clip/paste shelf, live counters, upcoming bills & birthdays, catch-up reminders, daily habit streaks, AI reset timers, and a dismissible **Getting started** checklist.
+- **People CRM → Direct Chat & Calls:** contact profiles, timelines, gifts, debts/IOUs, important dates, relationships, `.vcf` vCard import, clickable `mailto:`/`tel:`/`wa.me/` links, and **1-tap Chat / Voice / Video** from People cards and profiles.
+- **Files with Virtual Folders:** streaming uploads up to 200 MB, immutable browser caching, search across name/folder/notes, type filters, lightbox zoom, **auto-grouped `Chat/<Room>` folders**, custom slash-path folders (`Work/2026`), and **Move / Rename / Notes** organization without touching disk paths or breaking chat links.
+- **Daily Utilities:** Markdown journal, clips/paste shelf (with secret masking), offline QR saver, tasks & habits, money & recurring subscriptions with CSV export, bookmarks, calendar, and configurable AI limit reset timers (`1–72h` windows with presets).
+- **Ergonomic UI:** desktop split-pane chat with thin scrollbars, grouped sidebar (`Daily · Memory · Tools · Finance · System`), fixed 5-tab mobile bottom bar with a **More** sheet, keyboard shortcuts (`/` search, `g r` chat, `g h/p/n/t/m/f/s` navigation), and light/dark themes.
 
 ### Private Chat, Calls & Peering
-- **Multi-Room Live Chat (SSE):** replies, reactions, voice notes, disappearing TTL, burn-after-reading, **room archiving**, media gallery, custom wallpapers, **1-tap Share Location (`📍`)** linking to Google Maps, and **persistent sent (`✓`) → blue seen (`✓✓`) read receipts**.
-- **Voice & Video Calls:** 1:1 P2P WebRTC calls with smart TURN fallback, self-hosted VAPID Web Push notifications, and desktop-only gentle ring chime (vibration-only on Android for AAudio stability).
-- **No-Account Sharing:** all public routes sit under `/r/*` and `/api/public/chat/*` — private room links, Friend Invite QRs, embed file shares (≤ 20 MB), secret drop boxes, and birthday/wishlist cards.
-- **Sudut-to-Sudut Peering:** pair two independent Sudut instances with one `sudut-pair://` code/QR for HMAC-SHA256 signed messages, **direct media transfer (≤ 20 MB)**, calls, **read receipt relay**, **urgent alert relay**, and profile card sync.
+- **Live Multi-Room Chat (SSE):** replies, emoji reactions, voice notes, 1-tap **Share Location (`📍`)** opening in Google Maps, disappearing TTL timers, burn-after-reading bubbles, **room archiving**, media gallery, custom wallpapers, and **persistent sent (`✓`) → blue seen (`✓✓`) read receipts**.
+- **1:1 Voice & Video Calls:** P2P WebRTC with TURN fallback, 6-second disconnect grace period, self-hosted VAPID Web Push, and distinct synthesized ringtones (`ring-call.mp3` & `ring-alert.mp3` with preview & mute toggle in Settings).
+- **No-Account Public Links (`/r/*`):** room shares, Friend Invite QRs, embed file shares (≤ 20 MB), secret drop boxes, and birthday/wishlist cards.
+- **Sudut-to-Sudut Peering:** link two self-hosted instances via `sudut-pair://` for signed messages, direct media (≤ 20 MB), calls, read receipt relay, urgent alert relay, and profile card sync.
 
-### Bots, Monitoring & AI Agent Alerts
-- Post routine reports to any room with `POST /api/chat/messages` using a Bearer API token (`ptl_...`).
-- Trigger urgent wake-up rings with `POST /api/chat/rooms/{id}/alert` (`severity: info|warn|urgent`, per-`(room, sender)` cooldown via `PORTAL_ALERT_RING_COOLDOWN_SEC`, default `30s`). Urgent alerts pop a red banner with **1-tap Ack** (replies `✓ Acknowledged` back to the room) or **Dismiss** — and relay automatically across peered Sudut instances.
+### PWA & Installability
+- Ships with `manifest.json`, vector & PNG icons (`192px`, `512px`, Apple Touch), live version badges on the login screen and sidebar, and `Cache-Control: no-cache, must-revalidate` app-shell headers so upgrades refresh cleanly across browsers and PWAs.
+- Optional APK download card in **Settings → About** when `PORTAL_APK_URL` / `PORTAL_APK_VERSION` are configured.
+
+See **[docs/FEATURES.md](docs/FEATURES.md)** for the full feature breakdown.
+
+## Scoped Tokens & Alerts
+
+Create least-privilege Bearer tokens (`ptl_...`) in **Settings → Security & Tokens** with one-click presets (**Full access · Alert bot · AI assistant · Read-only**), granular scopes, optional **chat room ID allowlists**, **`BOT` message badges**, and a built-in **Recent Activity** audit log (metadata only — never logs request bodies or secrets).
+
+| Scope | Grants |
+| --- | --- |
+| `full` | Full API access (default for backwards compatibility) |
+| `chat:read`, `chat:write` | Read or post chat messages (further bounded by `allowed_room_ids`) |
+| `alert:send` | Trigger urgent wake-up alerts via `POST /api/chat/rooms/{id}/alert` |
+| `notes:read`, `notes:write` | Read or write journal entries |
+| `tasks:read`, `tasks:write` | Read or write tasks |
+| `money:read`, `money:write` | Read or log finance transactions & summaries |
+| `people:read`, `people:write` | Read or edit People CRM records |
+| `clips:read`, `clips:write` | Read or save clips (secret clip values remain blank without `secrets:read`) |
+| `secrets:read` | Explicitly allow reading secret clip values |
+
+Urgent alerts (`severity: "urgent"`) ring the receiver continuously with `ring-alert.mp3`, Screen WakeLock, flashing tab title, pinned high-priority Web Push, and a **1-tap Ack** button — and relay across peered Sudut instances automatically:
 
 ```bash
 curl -X POST https://your-sudut.example/api/chat/rooms/1/alert \
-  -H "Authorization: Bearer ptl_your_token" \
+  -H "Authorization: Bearer ptl_your_scoped_token" \
   -H "Content-Type: application/json" \
   -d '{"sender":"Monitor","title":"Disk 95%","body":"Check /mnt/data","severity":"urgent"}'
 ```
 
-### PWA & Installability
-- Ships with `manifest.json`, SVG + PNG icons (`icon-192.png`, `icon-512.png`, `apple-touch-icon.png`), live version display on the login card and sidebar, and `Cache-Control: no-cache, must-revalidate` headers so upgrades sync cleanly on browsers, PWAs, and WebViews.
-- Optional **About** tab APK download button via `PORTAL_APK_URL` / `PORTAL_APK_VERSION`.
-
-See **[docs/FEATURES.md](docs/FEATURES.md)** for the full feature breakdown.
-
 ## Security
 
-- `bcrypt` password auth (`PORTAL_PASS_HASH` / `PORTAL_PASSWORD`), 32-byte `HttpOnly; SameSite=Lax` session cookies, and per-IP rate limiting (`8 failures / 5 min`).
-- 192-bit `crypto/rand` share/invite/drop/card tokens stored only as **SHA-256 hashes**.
-- Expose only `^/(r|api/public/chat)/` through your own reverse proxy or tunnel (Caddy, Nginx, Traefik, etc.) to keep the admin UI completely private (`404` publicly).
-- `X-Robots-Tag: noindex, nofollow, noarchive` and `Referrer-Policy: no-referrer` on all public routes; host shell integrations are **off by default**.
+- `bcrypt` password auth (`PORTAL_PASS_HASH` / `PORTAL_PASSWORD`), 32-byte `HttpOnly; SameSite=Lax` session cookies, and per-IP login rate limiting (`8 failures / 5 min`).
+- 192-bit `crypto/rand` tokens for API keys, room shares, invites, file shares, drop boxes, and cards stored strictly as **SHA-256 hashes**.
+- Expose only `^/(r|api/public/chat)/` through your reverse proxy or tunnel to keep the owner UI completely private (`404` publicly).
+- `X-Robots-Tag: noindex, nofollow, noarchive` and `Referrer-Policy: no-referrer` on all public routes; optional host shell integrations (`rclone`, STB tools) are **disabled by default**.
 
 ## Quick Start
 
 ### Option 1 — Prebuilt Binary ([GitHub Releases](https://github.com/finrod21/sudut/releases))
-Download `sudut-linux-amd64` or `sudut-linux-arm64` (plus `SHA256SUMS.txt`):
+Download `sudut-linux-amd64` or `sudut-linux-arm64` (verified with `SHA256SUMS.txt`):
 
 ```bash
 chmod +x sudut-linux-amd64
@@ -76,14 +115,14 @@ PORTAL_PASSWORD='your-strong-password' ./sudut-linux-amd64 -hash-password
 PORTAL_PASS_HASH='$2a$10$...' ./sudut-linux-amd64 -addr 127.0.0.1:8088 -db ./data/portal.db
 ```
 
-### Option 2 — Self-Host Installer Script
+### Option 2 — Installer Script
 ```bash
 ./install.sh
 ```
 
 ### Option 3 — Docker Compose
 ```bash
-cp .env.example .env   # fill PORTAL_PASS_HASH and optional PORTAL_PUBLIC_URL
+cp .env.example .env   # set PORTAL_PASS_HASH and optional PORTAL_PUBLIC_URL
 docker compose up -d
 ```
 
@@ -95,23 +134,27 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o sud
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o sudut-linux-arm64 ./app
 ```
 
-See **[docs/SELF_HOSTING.md](docs/SELF_HOSTING.md)** for HTTPS, reverse proxy path isolation, TURN setup, CGNAT notes, optional host flags, and peering.
+See **[docs/SELF_HOSTING.md](docs/SELF_HOSTING.md)** for HTTPS reverse-proxy isolation, TURN setup, CGNAT notes, optional host flags, and peering.
 
-## Configuration (Environment Variables)
+## Configuration
 
-See [`.env.example`](.env.example):
-- `PORTAL_ADDR` — listen address (default `127.0.0.1:8088`)
-- `PORTAL_DB` — SQLite DB path (`uploads/` and `backups/` live next to it)
-- `PORTAL_PASS_HASH` / `PORTAL_PASSWORD` — bcrypt hash or initial password
-- `PORTAL_OWNER` — initial owner display name (seeded if still `"Me"`)
-- `PORTAL_PUBLIC_URL` — public HTTPS base URL for generated share links & QR codes
-- `PORTAL_STORAGE_LIMIT_MB` — optional total upload quota per instance (`0` = unlimited)
-- `PORTAL_ALERT_RING_COOLDOWN_SEC` — minimum seconds between urgent alert rings per `(room, sender)` (default `30`)
-- `PORTAL_APK_URL` / `PORTAL_APK_VERSION` — optional Android APK download button shown in **Settings → About**
-- `PORTAL_ENABLE_STB_TOOLS` — `1` to enable OpenWrt/STB tools (`exit-mode`, `dmesg`)
-- `PORTAL_ENABLE_RCLONE` — `1` to enable host `rclone` backup sync
-- `TURN_URL` / `TURN_SECRET` — optional static TURN server using time-limited HMAC credentials (e.g., `coturn`)
-- `CF_TURN_KEY_ID` / `CF_TURN_API_TOKEN` — optional bring-your-own TURN API credentials
+All settings are optional except `PORTAL_PASS_HASH` (or `PORTAL_PASSWORD`). See [`.env.example`](.env.example):
+
+| Variable | Description | Default |
+| --- | --- | --- |
+| `PORTAL_ADDR` | HTTP listen address | `127.0.0.1:8088` |
+| `PORTAL_DB` | SQLite database path (`uploads/` and `backups/` sit alongside it) | `./portal.db` |
+| `PORTAL_PASS_HASH` | `bcrypt` password hash (generate with `-hash-password`) | — |
+| `PORTAL_PASSWORD` | Plaintext fallback hashed on startup if `PORTAL_PASS_HASH` is unset | — |
+| `PORTAL_OWNER` | Initial display name seeded when still `"Me"` | `Me` |
+| `PORTAL_PUBLIC_URL` | Public HTTPS origin used for generated share links & QR codes | — |
+| `PORTAL_STORAGE_LIMIT_MB` | Optional total upload quota per instance (`0` = unlimited) | `0` |
+| `PORTAL_ALERT_RING_COOLDOWN_SEC` | Minimum seconds between urgent alert rings per `(room, sender)` | `30` |
+| `PORTAL_APK_URL` / `PORTAL_APK_VERSION` | Optional Android APK download card shown in **Settings → About** | — |
+| `PORTAL_ENABLE_STB_TOOLS` | Set `1` to enable OpenWrt/STB host tools | `0` |
+| `PORTAL_ENABLE_RCLONE` | Set `1` to enable host `rclone` backup sync | `0` |
+| `TURN_URL` / `TURN_SECRET` | Optional static TURN relay with HMAC credentials (e.g., `coturn`) | — |
+| `CF_TURN_KEY_ID` / `CF_TURN_API_TOKEN` | Optional bring-your-own TURN API credentials | — |
 
 ## License
 
