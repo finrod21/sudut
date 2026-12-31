@@ -307,28 +307,12 @@ func (srv *Server) handlePublicDropAPI(w http.ResponseWriter, r *http.Request) {
 					_, _ = rand.Read(randBuf)
 					stored := hex.EncodeToString(randBuf) + ext
 					dstPath = filepath.Join(srv.store.uploadsDir, stored)
-					dst, err := os.OpenFile(dstPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640)
-					if err != nil {
-						_ = part.Close()
-						writeErr(w, http.StatusInternalServerError, "could not save file")
-						return
-					}
-					n, copyErr := io.Copy(dst, io.LimitReader(part, maxPublicFileShareBytes+1))
-					_ = dst.Close()
+					n, mimeType, copyErr := saveUploadedStream(dstPath, part, maxPublicFileShareBytes, nil)
 					_ = part.Close()
 					if copyErr != nil || n > maxPublicFileShareBytes {
 						_ = os.Remove(dstPath)
 						writeErr(w, http.StatusBadRequest, "file exceeds 20 MB limit")
 						return
-					}
-					mimeType := "application/octet-stream"
-					if rf, err := os.Open(dstPath); err == nil {
-						sniff := make([]byte, 512)
-						sn, _ := rf.Read(sniff)
-						_ = rf.Close()
-						if sn > 0 {
-							mimeType = http.DetectContentType(sniff[:sn])
-						}
 					}
 					rec, err := srv.store.addFileRecord(FileItem{
 						OrigName: origName, StoredName: stored, MimeType: mimeType,

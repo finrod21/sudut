@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -18,7 +19,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-const portalVersion = "4.0.0"
+const portalVersion = "4.1.0"
 
 //go:embed web/*
 var webFS embed.FS
@@ -39,11 +40,22 @@ func main() {
 	addr := flag.String("addr", envOr("PORTAL_ADDR", "127.0.0.1:8088"), "listen address")
 	dbPath := flag.String("db", envOr("PORTAL_DB", "./portal.db"), "SQLite database path")
 	hashMode := flag.Bool("hash-password", false, "print bcrypt hash of PORTAL_PASSWORD and exit")
+	encUploads := flag.Bool("encrypt-uploads", false, "encrypt existing plaintext uploads in-place with PORTAL_VAULT_KEY and exit")
 	showVer := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 
 	if *showVer {
 		fmt.Println("portal " + portalVersion)
+		return
+	}
+
+	if *encUploads {
+		uploadsDir := filepath.Join(filepath.Dir(*dbPath), "uploads")
+		enc, skip, err := encryptExistingUploads(uploadsDir)
+		if err != nil {
+			log.Fatalf("encrypt-uploads: %v", err)
+		}
+		fmt.Printf("encrypt-uploads: encrypted=%d skipped=%d\n", enc, skip)
 		return
 	}
 

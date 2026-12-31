@@ -103,7 +103,7 @@ curl -X POST https://your-sudut.example/api/chat/rooms/1/alert \
 - **Loop-safe polling:** `GET /api/chat/messages?room_id=1&since_id=42&exclude_bots=1` fetches only newer non-bot messages in ascending order.
 - **Outbound HMAC-signed room webhooks:** configure `PUT /api/chat/rooms/{id}/webhook` (or **Chat → `⋯` → Webhook**) with a target URL and optional `webhook_mention` trigger (e.g., `@bot`). Sudut sends `POST` with `X-Sudut-Signature-256: sha256=...` only on **non-bot** messages (including incoming peer messages) — zero polling, loop-safe.
 - **Structured memory:** `GET /api/notes?author=human|bot|pinned`, `GET /api/notes/{id}`, and `GET /api/notes/{id}/backlinks` for `[[wikilink]]` knowledge graphs.
-- **Zero-leak secret handles:** save secrets as clips with a `handle` (optionally encrypted at rest with AES-256-GCM when `PORTAL_VAULT_KEY` is set). `GET /api/secrets` returns metadata only; `GET /api/secrets/{handle}` requires `secrets:read` (audit-logged); `POST /api/secrets/{handle}/reveal` posts a burn-after-reading chat bubble when `room_id` is provided; and any accidental secret value posted by a bot token is auto-redacted to `[REDACTED:<handle>]`.
+- **Zero-leak secret handles & encrypted media at rest:** save secrets as clips with a `handle` (encrypted at rest with AES-256-GCM when `PORTAL_VAULT_KEY` is set). `GET /api/secrets` returns metadata only; `GET /api/secrets/{handle}` requires `secrets:read` (audit-logged); `POST /api/secrets/{handle}/reveal` posts a burn-after-reading chat bubble when `room_id` is provided; and any accidental secret value posted by a bot token is auto-redacted to `[REDACTED:<handle>]`. With `PORTAL_VAULT_KEY` configured, **all uploaded media & files** (`uploads/`) are also streamed straight to disk as chunked AES-256-GCM (`SUDENC1`, 64 KiB chunks, per-file salt + AAD, full HTTP `Range` seeking, zero plaintext written to disk). Existing plaintext files remain readable and can be migrated idempotently with `-encrypt-uploads`.
 
 ## Security
 
@@ -157,7 +157,7 @@ All settings are optional except `PORTAL_PASS_HASH` (or `PORTAL_PASSWORD`). See 
 | `PORTAL_OWNER` | Initial display name seeded when still `"Me"` | `Me` |
 | `PORTAL_PUBLIC_URL` | Public HTTPS origin used for generated share links & QR codes | — |
 | `PORTAL_STORAGE_LIMIT_MB` | Optional total upload quota per instance (`0` = unlimited) | `0` |
-| `PORTAL_VAULT_KEY` | Optional passphrase enabling AES-256-GCM encryption at rest for secret clips (`is_secret=1`) | — |
+| `PORTAL_VAULT_KEY` | Optional passphrase enabling AES-256-GCM encryption at rest for secret clips **and** all uploaded media/files (`uploads/`, streaming chunked `SUDENC1` with HTTP `Range` seeking) | — |
 | `PORTAL_ALERT_RING_COOLDOWN_SEC` | Minimum seconds between urgent alert rings per `(room, sender)` | `30` |
 | `PORTAL_APK_URL` / `PORTAL_APK_VERSION` | Optional Android APK download card shown in **Settings → About** | — |
 | `PORTAL_ENABLE_STB_TOOLS` | Set `1` to enable OpenWrt/STB host tools | `0` |

@@ -2068,14 +2068,7 @@ func (srv *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 				}
 				stored = hex.EncodeToString(randBuf) + ext
 				dstPath = filepath.Join(srv.store.uploadsDir, stored)
-				dst, err := os.OpenFile(dstPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640)
-				if err != nil {
-					_ = part.Close()
-					writeErr(w, http.StatusInternalServerError, "could not save file")
-					return
-				}
-				n, copyErr := io.Copy(dst, io.LimitReader(part, maxUploadBytes+1))
-				_ = dst.Close()
+				n, sniffedMIME, copyErr := saveUploadedStream(dstPath, part, maxUploadBytes, nil)
 				_ = part.Close()
 				if copyErr != nil || n > maxUploadBytes {
 					_ = os.Remove(dstPath)
@@ -2083,14 +2076,7 @@ func (srv *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				written = n
-				if rf, err := os.Open(dstPath); err == nil {
-					sniff := make([]byte, 512)
-					sn, _ := rf.Read(sniff)
-					_ = rf.Close()
-					if sn > 0 {
-						mimeType = http.DetectContentType(sniff[:sn])
-					}
-				}
+				mimeType = sniffedMIME
 				continue
 			}
 			_ = part.Close()
@@ -2153,7 +2139,7 @@ func (srv *Server) handleFileByID(w http.ResponseWriter, r *http.Request) {
 		} else {
 			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, safeDisp))
 		}
-		http.ServeFile(w, r, diskPath)
+		serveMediaFile(w, r, diskPath)
 		return
 	}
 	if len(parts) == 1 && (r.Method == http.MethodPatch || r.Method == http.MethodPut) {

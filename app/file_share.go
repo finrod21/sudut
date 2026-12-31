@@ -431,7 +431,7 @@ func (srv *Server) handlePublicFileAPI(w http.ResponseWriter, r *http.Request) {
 		} else {
 			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, safeDisp))
 		}
-		http.ServeFile(w, r, diskPath)
+		serveMediaFile(w, r, diskPath)
 	default:
 		writeErr(w, http.StatusNotFound, "not found")
 	}

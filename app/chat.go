@@ -1160,28 +1160,12 @@ func (srv *Server) handleChatMultipartUpload(w http.ResponseWriter, r *http.Requ
 			}
 			stored := hex.EncodeToString(randBuf) + ext
 			dstPath = filepath.Join(srv.store.uploadsDir, stored)
-			dst, err := os.OpenFile(dstPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640)
-			if err != nil {
-				_ = part.Close()
-				writeErr(w, http.StatusInternalServerError, "could not save file")
-				return
-			}
-			n, copyErr := io.Copy(dst, io.LimitReader(part, maxUploadBytes+1))
-			_ = dst.Close()
+			n, mimeType, copyErr := saveUploadedStream(dstPath, part, maxUploadBytes, nil)
 			_ = part.Close()
 			if copyErr != nil || n > maxUploadBytes {
 				_ = os.Remove(dstPath)
 				writeErr(w, http.StatusBadRequest, "file exceeds 200 MB limit")
 				return
-			}
-			mimeType := "application/octet-stream"
-			if rf, err := os.Open(dstPath); err == nil {
-				sniff := make([]byte, 512)
-				sn, _ := rf.Read(sniff)
-				_ = rf.Close()
-				if sn > 0 {
-					mimeType = http.DetectContentType(sniff[:sn])
-				}
 			}
 			// Preserve browser-reported MIME for common media types DetectContentType misses (e.g. mkv/m4a)
 			if partCT := strings.TrimSpace(part.Header.Get("Content-Type")); partCT != "" && partCT != "application/octet-stream" && (mimeType == "application/octet-stream" || mimeType == "text/plain; charset=utf-8") {
