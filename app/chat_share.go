@@ -1219,7 +1219,7 @@ func (srv *Server) handleGuestMultipartMessage(w http.ResponseWriter, r *http.Re
 				EntityID:   sh.RoomID,
 			})
 			if err != nil {
-				_ = os.Remove(dstPath)
+				removeUploadedBlob(dstPath)
 				writeErr(w, http.StatusInternalServerError, err.Error())
 				return
 			}

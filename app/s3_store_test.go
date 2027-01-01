@@ -127,7 +127,13 @@ func TestS3EncryptedMediaStoreRangeAndMigrate(t *testing.T) {
 		t.Fatal("migrated S3 object is not encrypted!")
 	}
 
-	// 4. Refuse S3 upload when PORTAL_VAULT_KEY is unset (no naked S3 uploads!)
+	// 4. removeUploadedBlob cleans S3 objects on rollback (e.g. quota exceeded)
+	removeUploadedBlob(dst)
+	if _, exists := objects["sudut-test/tenants/demo/uploads/video.mp4"]; exists {
+		t.Fatal("expected removeUploadedBlob to delete S3 object")
+	}
+
+	// 5. Refuse S3 upload when PORTAL_VAULT_KEY is unset (no naked S3 uploads!)
 	t.Setenv("PORTAL_VAULT_KEY", "")
 	_, _, err = saveUploadedStream(filepath.Join(dir, "nope.bin"), bytes.NewReader([]byte("naked")), 1024, nil)
 	if err == nil {

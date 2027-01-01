@@ -329,7 +329,7 @@ func (srv *Server) handlePublicDropAPI(w http.ResponseWriter, r *http.Request) {
 						}(),
 					})
 					if err != nil {
-						_ = os.Remove(dstPath)
+						removeUploadedBlob(dstPath)
 						writeErr(w, http.StatusInternalServerError, err.Error())
 						return
 					}

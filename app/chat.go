@@ -1182,7 +1182,7 @@ func (srv *Server) handleChatMultipartUpload(w http.ResponseWriter, r *http.Requ
 				EntityID:   roomID,
 			})
 			if err != nil {
-				_ = os.Remove(dstPath)
+				removeUploadedBlob(dstPath)
 				writeErr(w, http.StatusInternalServerError, err.Error())
 				return
 			}

@@ -85,6 +85,15 @@ func isMediaFileEncrypted(diskPath string) (bool, error) {
 // the first 512 bytes in memory. If PORTAL_VAULT_KEY is set, ZERO plaintext
 // bytes ever touch disk (chunked AES-256-GCM). If hasher != nil, it hashes
 // the plaintext bytes as they flow through.
+// removeUploadedBlob removes a stored upload from local disk and S3 (if enabled),
+// used to roll back failed/rejected uploads cleanly without leaving S3 orphans.
+func removeUploadedBlob(dstPath string) {
+	_ = os.Remove(dstPath)
+	if cfg := loadS3Config(); cfg != nil {
+		_ = cfg.deleteObject(filepath.Base(dstPath))
+	}
+}
+
 func saveUploadedStream(dstPath string, src io.Reader, maxBytes int64, hasher hash.Hash) (int64, string, error) {
 	s3Cfg := loadS3Config()
 	if s3Cfg != nil && vaultKeyBytes() == nil {

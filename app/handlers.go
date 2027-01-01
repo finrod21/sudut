@@ -2097,7 +2097,7 @@ func (srv *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 			Notes:      notes,
 		})
 		if err != nil {
-			_ = os.Remove(dstPath)
+			removeUploadedBlob(dstPath)
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -2396,6 +2396,10 @@ func (srv *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if limitBytes == 0 || envEnabled("PORTAL_ENABLE_STB_TOOLS") {
 		sys = readSystemInfo(dataDir)
 	}
+	uploadsBytes := dirSizeBytes(srv.store.uploadsDir)
+	if s3Enabled() {
+		uploadsBytes = usedBytes
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version":             portalVersion,
 		"uptime_sec":          int64(time.Since(srv.startedAt).Seconds()),
@@ -2404,7 +2408,7 @@ func (srv *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"go_sys_kb":           ms.Sys / 1024,
 		"goroutines":          runtime.NumGoroutine(),
 		"db_bytes":            dbSize,
-		"uploads_bytes":       dirSizeBytes(srv.store.uploadsDir),
+		"uploads_bytes":       uploadsBytes,
 		"backups_bytes":       dirSizeBytes(srv.store.backupsDir),
 		"max_upload_mb":       maxUploadBytes / (1 << 20),
 		"storage_limit_bytes": limitBytes,

@@ -19,7 +19,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-const portalVersion = "4.2.0"
+const portalVersion = "4.2.1"
 
 //go:embed web/*
 var webFS embed.FS

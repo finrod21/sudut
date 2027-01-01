@@ -488,7 +488,7 @@ func (srv *Server) handlePeerMedia(w http.ResponseWriter, r *http.Request, rec p
 		return
 	}
 	if !hmac.Equal([]byte(hex.EncodeToString(hasher.Sum(nil))), []byte(shaHeader)) {
-		_ = os.Remove(dstPath)
+		removeUploadedBlob(dstPath)
 		writeErr(w, http.StatusUnauthorized, "media checksum mismatch")
 		return
 	}
@@ -501,7 +501,7 @@ func (srv *Server) handlePeerMedia(w http.ResponseWriter, r *http.Request, rec p
 		EntityID:   *rec.RoomID,
 	})
 	if err != nil {
-		_ = os.Remove(dstPath)
+		removeUploadedBlob(dstPath)
 		if strings.Contains(strings.ToLower(err.Error()), "quota") {
 			writeErr(w, http.StatusRequestEntityTooLarge, err.Error())
 			return
