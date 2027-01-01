@@ -328,14 +328,20 @@ func openMediaReadSeeker(diskPath string) (io.ReadSeekCloser, os.FileInfo, error
 
 // serveMediaFile serves legacy plaintext files via http.ServeFile and SUDENC1 files
 // via http.ServeContent with streaming chunked AES-256-GCM decryption (supports Range seeking).
+// On error, it clears any immutable cache headers so browsers/WebViews never cache a 404/500.
 func serveMediaFile(w http.ResponseWriter, r *http.Request, diskPath string) {
+	fail := func(status int, msg string) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Del("Content-Disposition")
+		writeErr(w, status, msg)
+	}
 	enc, err := isMediaFileEncrypted(diskPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			writeErr(w, http.StatusNotFound, "file not found")
+			fail(http.StatusNotFound, "file not found")
 			return
 		}
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		fail(http.StatusInternalServerError, err.Error())
 		return
 	}
 	if !enc {
@@ -344,7 +350,7 @@ func serveMediaFile(w http.ResponseWriter, r *http.Request, diskPath string) {
 	}
 	rs, fi, err := openEncMediaFile(diskPath)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		fail(http.StatusInternalServerError, err.Error())
 		return
 	}
 	defer rs.Close()
@@ -352,7 +358,7 @@ func serveMediaFile(w http.ResponseWriter, r *http.Request, diskPath string) {
 	// so wrong keys or corrupted files fail cleanly with HTTP 500.
 	if rs.plainSize > 0 {
 		if err := rs.loadChunk(0); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			fail(http.StatusInternalServerError, err.Error())
 			return
 		}
 	}

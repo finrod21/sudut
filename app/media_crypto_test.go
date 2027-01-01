@@ -119,11 +119,19 @@ func TestMediaCryptoChunkedEncryptRangeAndMigrate(t *testing.T) {
 		t.Fatalf("migrated legacy serve failed: %d %q", rrLeg2.Code, rrLeg2.Body.String())
 	}
 
-	// 7. Wrong key cleanly fails
+	// 7. Wrong key cleanly fails AND strips immutable Cache-Control so browsers never stick on 500
 	t.Setenv("PORTAL_VAULT_KEY", "wrong-key")
 	rrWrong := httptest.NewRecorder()
+	rrWrong.Header().Set("Cache-Control", "private, max-age=604800, immutable")
+	rrWrong.Header().Set("Content-Disposition", `inline; filename="x.png"`)
 	serveMediaFile(rrWrong, httptest.NewRequest(http.MethodGet, "/raw", nil), dst)
 	if rrWrong.Code == http.StatusOK {
 		t.Fatal("expected wrong vault key to fail")
+	}
+	if gotCC := rrWrong.Header().Get("Cache-Control"); gotCC != "no-store" {
+		t.Fatalf("expected Cache-Control=no-store on error, got %q", gotCC)
+	}
+	if gotCD := rrWrong.Header().Get("Content-Disposition"); gotCD != "" {
+		t.Fatalf("expected empty Content-Disposition on error, got %q", gotCD)
 	}
 }
