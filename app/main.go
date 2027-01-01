@@ -19,7 +19,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-const portalVersion = "4.1.2"
+const portalVersion = "4.2.0"
 
 //go:embed web/*
 var webFS embed.FS
@@ -41,11 +41,23 @@ func main() {
 	dbPath := flag.String("db", envOr("PORTAL_DB", "./portal.db"), "SQLite database path")
 	hashMode := flag.Bool("hash-password", false, "print bcrypt hash of PORTAL_PASSWORD and exit")
 	encUploads := flag.Bool("encrypt-uploads", false, "encrypt existing plaintext uploads in-place with PORTAL_VAULT_KEY and exit")
+	migS3 := flag.Bool("migrate-uploads-s3", false, "encrypt & upload existing local uploads to S3/R2 and exit")
+	delLocal := flag.Bool("delete-local", false, "with -migrate-uploads-s3, remove local copies after verified S3 upload")
 	showVer := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 
 	if *showVer {
 		fmt.Println("portal " + portalVersion)
+		return
+	}
+
+	if *migS3 {
+		uploadsDir := filepath.Join(filepath.Dir(*dbPath), "uploads")
+		up, skip, err := migrateUploadsToS3(uploadsDir, *delLocal)
+		if err != nil {
+			log.Fatalf("migrate-uploads-s3: %v", err)
+		}
+		fmt.Printf("migrate-uploads-s3: uploaded=%d skipped=%d\n", up, skip)
 		return
 	}
 

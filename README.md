@@ -158,6 +158,7 @@ All settings are optional except `PORTAL_PASS_HASH` (or `PORTAL_PASSWORD`). See 
 | `PORTAL_PUBLIC_URL` | Public HTTPS origin used for generated share links & QR codes | — |
 | `PORTAL_STORAGE_LIMIT_MB` | Optional total upload quota per instance (`0` = unlimited) | `0` |
 | `PORTAL_VAULT_KEY` | Optional passphrase enabling AES-256-GCM encryption at rest for secret clips **and** all uploaded media/files (`uploads/`, streaming chunked `SUDENC1` with HTTP `Range` seeking) | — |
+| `PORTAL_S3_ENDPOINT` / `PORTAL_S3_BUCKET` / `PORTAL_S3_PREFIX` / `PORTAL_S3_REGION` / `PORTAL_S3_ACCESS_KEY` / `PORTAL_S3_SECRET_KEY` | Optional S3/R2-compatible backend for encrypted media (requires `PORTAL_VAULT_KEY`; zero plaintext leaves the server; supports `-migrate-uploads-s3 [-delete-local]`) | — |
 | `PORTAL_ALERT_RING_COOLDOWN_SEC` | Minimum seconds between urgent alert rings per `(room, sender)` | `30` |
 | `PORTAL_APK_URL` / `PORTAL_APK_VERSION` | Optional Android APK download card shown in **Settings → About** | — |
 | `PORTAL_ENABLE_STB_TOOLS` | Set `1` to enable OpenWrt/STB host tools | `0` |

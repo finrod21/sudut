@@ -892,6 +892,9 @@ func (s *Store) deleteFile(id int64) error {
 		return err
 	}
 	_ = os.Remove(filepath.Join(s.uploadsDir, filepath.Base(f.StoredName)))
+	if cfg := loadS3Config(); cfg != nil {
+		_ = cfg.deleteObject(filepath.Base(f.StoredName))
+	}
 	return nil
 }
 

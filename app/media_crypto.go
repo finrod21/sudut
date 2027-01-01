@@ -86,6 +86,25 @@ func isMediaFileEncrypted(diskPath string) (bool, error) {
 // bytes ever touch disk (chunked AES-256-GCM). If hasher != nil, it hashes
 // the plaintext bytes as they flow through.
 func saveUploadedStream(dstPath string, src io.Reader, maxBytes int64, hasher hash.Hash) (int64, string, error) {
+	s3Cfg := loadS3Config()
+	if s3Cfg != nil && vaultKeyBytes() == nil {
+		return 0, "", errors.New("PORTAL_VAULT_KEY is required when PORTAL_S3_* is enabled")
+	}
+	total, mimeType, err := saveStreamLocal(dstPath, src, maxBytes, hasher)
+	if err != nil || total > maxBytes {
+		return total, mimeType, err
+	}
+	if s3Cfg != nil {
+		if err := s3Cfg.putFile(filepath.Base(dstPath), dstPath); err != nil {
+			_ = os.Remove(dstPath)
+			return 0, "", err
+		}
+		_ = os.Remove(dstPath)
+	}
+	return total, mimeType, nil
+}
+
+func saveStreamLocal(dstPath string, src io.Reader, maxBytes int64, hasher hash.Hash) (int64, string, error) {
 	dst, err := os.OpenFile(dstPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640)
 	if err != nil {
 		return 0, "", err
@@ -305,10 +324,20 @@ func (e *encMediaReadSeeker) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// openMediaReadSeeker returns a plaintext ReadSeeker for either encrypted or legacy plaintext files.
+// openMediaReadSeeker returns a plaintext ReadSeeker for either local (encrypted or legacy)
+// files or remote SUDENC1 objects stored in S3/R2.
 func openMediaReadSeeker(diskPath string) (io.ReadSeekCloser, os.FileInfo, error) {
 	enc, err := isMediaFileEncrypted(diskPath)
 	if err != nil {
+		if os.IsNotExist(err) {
+			if cfg := loadS3Config(); cfg != nil {
+				rs, _, serr := openS3EncMedia(cfg, filepath.Base(diskPath))
+				if serr != nil {
+					return nil, nil, serr
+				}
+				return rs, nil, nil
+			}
+		}
 		return nil, nil, err
 	}
 	if !enc {
@@ -326,8 +355,8 @@ func openMediaReadSeeker(diskPath string) (io.ReadSeekCloser, os.FileInfo, error
 	return openEncMediaFile(diskPath)
 }
 
-// serveMediaFile serves legacy plaintext files via http.ServeFile and SUDENC1 files
-// via http.ServeContent with streaming chunked AES-256-GCM decryption (supports Range seeking).
+// serveMediaFile serves legacy plaintext files via http.ServeFile, local SUDENC1 files
+// via http.ServeContent, and remote S3/R2 SUDENC1 objects via Range-backed chunk decryption.
 // On error, it clears any immutable cache headers so browsers/WebViews never cache a 404/500.
 func serveMediaFile(w http.ResponseWriter, r *http.Request, diskPath string) {
 	fail := func(status int, msg string) {
@@ -338,6 +367,26 @@ func serveMediaFile(w http.ResponseWriter, r *http.Request, diskPath string) {
 	enc, err := isMediaFileEncrypted(diskPath)
 	if err != nil {
 		if os.IsNotExist(err) {
+			if cfg := loadS3Config(); cfg != nil {
+				rs, mt, serr := openS3EncMedia(cfg, filepath.Base(diskPath))
+				if serr != nil {
+					if errors.Is(serr, os.ErrNotExist) {
+						fail(http.StatusNotFound, "file not found")
+						return
+					}
+					fail(http.StatusInternalServerError, serr.Error())
+					return
+				}
+				defer rs.Close()
+				if rs.plainSize > 0 {
+					if err := rs.loadChunk(0); err != nil {
+						fail(http.StatusInternalServerError, err.Error())
+						return
+					}
+				}
+				http.ServeContent(w, r, "", mt, rs)
+				return
+			}
 			fail(http.StatusNotFound, "file not found")
 			return
 		}
@@ -397,7 +446,7 @@ func encryptExistingUploads(uploadsDir string) (encrypted, skipped int, err erro
 		}
 		tmpPath := p + ".enc.tmp"
 		_ = os.Remove(tmpPath)
-		_, _, saveErr := saveUploadedStream(tmpPath, src, fi.Size()+1, nil)
+		_, _, saveErr := saveStreamLocal(tmpPath, src, fi.Size()+1, nil)
 		_ = src.Close()
 		if saveErr != nil {
 			_ = os.Remove(tmpPath)
