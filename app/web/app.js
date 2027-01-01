@@ -3885,6 +3885,7 @@
           </div>
 
           <div class="chat-feed" id="chat-feed">
+            ${msgs.length >= 100 ? `<div id="chat-load-older-wrap" style="text-align:center;padding:6px 0"><button type="button" class="btn xs ghost" id="chat-load-older-btn">↑ Load older messages</button></div>` : ""}
             ${msgs.length ? msgs.map((m) => chatMsgHTML(m)).join("") : `<div class="empty" style="margin:auto">No messages yet. Type, paste an image (<code>Ctrl+V</code>), or drop any file (up to 200 MB).</div>`}
           </div>
           <div id="chat-typing-line" class="typing-line"></div>
@@ -4211,6 +4212,56 @@
       }));
     };
     bindMsgActions(feed);
+
+    // Infinite scroll-back pagination using ?before_id= (preserves scroll position)
+    let hasMoreOlder = msgs.length >= 100;
+    let loadingOlder = false;
+    let oldestMsgId = msgs.length ? msgs[0].id : 0;
+    const loadOlderMessages = async () => {
+      if (!hasMoreOlder || loadingOlder || !oldestMsgId || !state.chatRoomId) return;
+      loadingOlder = true;
+      const btn = $("#chat-load-older-btn", feed);
+      if (btn) { btn.disabled = true; btn.textContent = "Loading older…"; }
+      try {
+        const olderQS = new URLSearchParams({ room_id: String(state.chatRoomId), limit: "100", before_id: String(oldestMsgId) });
+        if (state.chatOnlyPinned) olderQS.set("pinned", "1");
+        if (state.chatQuery) olderQS.set("q", state.chatQuery);
+        const older = await api(`/api/chat/messages?${olderQS}`);
+        if (!older.length) {
+          hasMoreOlder = false;
+          $("#chat-load-older-wrap", feed)?.remove();
+          return;
+        }
+        const prevHeight = feed.scrollHeight;
+        const prevTop = feed.scrollTop;
+        const holder = document.createElement("div");
+        holder.style.display = "contents";
+        for (const m of older) msgMap.set(String(m.id), m);
+        holder.innerHTML = older.map((m) => chatMsgHTML(m)).join("");
+        const wrap = $("#chat-load-older-wrap", feed);
+        if (wrap) wrap.after(holder);
+        else feed.prepend(holder);
+        bindMsgActions(holder);
+        feed.scrollTop = prevTop + (feed.scrollHeight - prevHeight);
+        oldestMsgId = older[0].id;
+        if (older.length < 100) {
+          hasMoreOlder = false;
+          $("#chat-load-older-wrap", feed)?.remove();
+        } else if (btn) {
+          btn.disabled = false;
+          btn.textContent = "↑ Load older messages";
+        }
+      } catch (err) {
+        if (btn) { btn.disabled = false; btn.textContent = "↑ Retry older messages"; }
+        toast(err.message);
+      } finally {
+        loadingOlder = false;
+      }
+    };
+    if ($("#chat-load-older-btn", feed)) $("#chat-load-older-btn", feed).onclick = loadOlderMessages;
+    feed.addEventListener("scroll", () => {
+      if (hasMoreOlder && !loadingOlder && feed.scrollTop < 120) loadOlderMessages();
+    }, { passive: true });
 
     // Room switch / create / delete
     $$("[data-room-id]", el).forEach((chip) => (chip.onclick = (e) => {
